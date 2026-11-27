@@ -1,0 +1,376 @@
+use crate::exec::CommandError;
+use crate::runner::RepoLocation;
+use std::ops::Range;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PatchSide {
+    Old,
+    New,
+}
+
+struct Hunk<'a> {
+    old: Range<usize>,
+    new: Range<usize>,
+    text: &'a str,
+}
+
+fn range_of(spec: &str, sign: char) -> Option<Range<usize>> {
+    let spec = spec.strip_prefix(sign)?;
+    let (start, count) = match spec.split_once(',') {
+        Some((start, count)) => (start.parse().ok()?, count.parse().ok()?),
+        None => (spec.parse().ok()?, 1),
+    };
+    Some(start..start + count)
+}
+
+fn parse_header(line: &str) -> Option<(Range<usize>, Range<usize>)> {
+    let mut parts = line.strip_prefix("@@ ")?.split(' ');
+    Some((range_of(parts.next()?, '-')?, range_of(parts.next()?, '+')?))
+}
+
+fn split(patch: &str) -> (&str, Vec<Hunk<'_>>) {
+    let mut starts = Vec::new();
+    let mut offset = 0;
+    for line in patch.split_inclusive('\n') {
+        if let Some((old, new)) = parse_header(line) {
+            starts.push((offset, old, new));
+        }
+        offset += line.len();
+    }
+    let header_end = starts.first().map_or(patch.len(), |(start, _, _)| *start);
+    let ends = starts.iter().skip(1).map(|(start, _, _)| *start).chain([patch.len()]);
+    let hunks = starts
+        .iter()
+        .zip(ends)
+        .map(|((start, old, new), end)| Hunk {
+            old: old.clone(),
+            new: new.clone(),
+            text: &patch[*start..end],
+        })
+        .collect();
+    (&patch[..header_end], hunks)
+}
+
+pub fn hunk_at(patch: &str, side: PatchSide, line: usize) -> Option<usize> {
+    split(patch).1.iter().position(|hunk| match side {
+        PatchSide::Old => hunk.old.contains(&line),
+        PatchSide::New => hunk.new.contains(&line),
+    })
+}
+
+pub fn hunk_patch(patch: &str, index: usize) -> Option<String> {
+    let (header, hunks) = split(patch);
+    let hunk = hunks.get(index)?;
+    Some(format!("{header}{}", hunk.text))
+}
+
+pub fn discard_hunk(location: &RepoLocation, patch: &str, index: usize) -> Result<(), CommandError> {
+    let Some(single) = hunk_patch(patch, index) else {
+        return Err(CommandError::Failed(format!("no hunk {index} in the patch")));
+    };
+    let output = location.run_with_input(&["apply", "-R", "--whitespace=nowarn", "-"], single.as_bytes())?;
+    if output.success() {
+        return Ok(());
+    }
+    Err(CommandError::Failed(String::from_utf8_lossy(&output.stderr).trim().to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diff::{WorktreeDiff, worktree_file_patch};
+    use crate::testutil::TempRepo;
+
+    const TWO_HUNKS: &str = "\
+diff --git a/a.txt b/a.txt
+index 1111111..2222222 100644
+--- a/a.txt
++++ b/a.txt
+@@ -2,3 +2,3 @@
+ two
+-three
++THREE
+ four
+@@ -20,2 +20,3 @@
+ twenty
++extra
+ twentyone
+";
+
+    #[test]
+    fn a_line_finds_the_hunk_that_holds_it_on_either_side() {
+        assert_eq!(hunk_at(TWO_HUNKS, PatchSide::New, 3), Some(0));
+        assert_eq!(hunk_at(TWO_HUNKS, PatchSide::Old, 3), Some(0));
+        assert_eq!(hunk_at(TWO_HUNKS, PatchSide::New, 21), Some(1));
+        assert_eq!(hunk_at(TWO_HUNKS, PatchSide::Old, 20), Some(1));
+    }
+
+    #[test]
+    fn the_edges_of_a_hunk_belong_to_it_and_the_next_line_does_not() {
+        assert_eq!(hunk_at(TWO_HUNKS, PatchSide::New, 2), Some(0));
+        assert_eq!(hunk_at(TWO_HUNKS, PatchSide::New, 4), Some(0));
+        assert_eq!(hunk_at(TWO_HUNKS, PatchSide::New, 5), None);
+        assert_eq!(hunk_at(TWO_HUNKS, PatchSide::New, 1), None);
+        assert_eq!(hunk_at(TWO_HUNKS, PatchSide::Old, 5), None);
+    }
+
+    #[test]
+    fn a_line_between_two_hunks_finds_none() {
+        assert_eq!(hunk_at(TWO_HUNKS, PatchSide::New, 10), None);
+        assert_eq!(hunk_at(TWO_HUNKS, PatchSide::Old, 10), None);
+    }
+
+    #[test]
+    fn a_hunk_with_a_zero_count_matches_only_on_its_non_empty_side() {
+        let patch = "\
+--- a/a.txt
++++ b/a.txt
+@@ -5,2 +4,0 @@
+-five
+-six
+";
+        assert_eq!(hunk_at(patch, PatchSide::Old, 5), Some(0));
+        assert_eq!(hunk_at(patch, PatchSide::Old, 6), Some(0));
+        assert_eq!(hunk_at(patch, PatchSide::New, 4), None);
+
+        let added = "\
+--- a/a.txt
++++ b/a.txt
+@@ -3,0 +4,2 @@
++x
++y
+";
+        assert_eq!(hunk_at(added, PatchSide::New, 4), Some(0));
+        assert_eq!(hunk_at(added, PatchSide::New, 5), Some(0));
+        assert_eq!(hunk_at(added, PatchSide::Old, 3), None);
+    }
+
+    #[test]
+    fn a_header_without_a_count_means_one_line() {
+        let patch = "\
+--- a/a.txt
++++ b/a.txt
+@@ -1 +1 @@
+-old
++new
+";
+        assert_eq!(hunk_at(patch, PatchSide::Old, 1), Some(0));
+        assert_eq!(hunk_at(patch, PatchSide::New, 1), Some(0));
+        assert_eq!(hunk_at(patch, PatchSide::New, 2), None);
+    }
+
+    #[test]
+    fn a_patch_with_no_hunk_finds_none() {
+        let binary = "diff --git a/b.bin b/b.bin\nBinary files a/b.bin and b/b.bin differ\n";
+        let mode = "diff --git a/a.sh b/a.sh\nold mode 100644\nnew mode 100755\n";
+        for patch in [binary, mode, ""] {
+            assert_eq!(hunk_at(patch, PatchSide::New, 1), None);
+            assert_eq!(hunk_patch(patch, 0), None);
+        }
+    }
+
+    #[test]
+    fn a_hunk_patch_holds_the_file_header_and_only_that_hunk() {
+        let first = hunk_patch(TWO_HUNKS, 0).unwrap();
+        assert!(first.starts_with("diff --git a/a.txt b/a.txt\n"));
+        assert!(first.contains("@@ -2,3 +2,3 @@\n two\n-three\n+THREE\n four\n"));
+        assert!(!first.contains("twenty"));
+
+        let second = hunk_patch(TWO_HUNKS, 1).unwrap();
+        assert!(second.starts_with("diff --git a/a.txt b/a.txt\n"));
+        assert!(second.ends_with("@@ -20,2 +20,3 @@\n twenty\n+extra\n twentyone\n"));
+        assert!(!second.contains("THREE"));
+
+        assert_eq!(hunk_patch(TWO_HUNKS, 2), None);
+    }
+
+    #[test]
+    fn a_hunk_patch_keeps_the_no_newline_marker() {
+        let patch = "\
+--- a/a.txt
++++ b/a.txt
+@@ -1 +1 @@
+-old
+\\ No newline at end of file
++new
+\\ No newline at end of file
+";
+        assert_eq!(hunk_patch(patch, 0).unwrap(), patch);
+    }
+
+    fn numbered(count: usize) -> String {
+        (1..=count).map(|n| format!("line{n}\n")).collect()
+    }
+
+    fn patch_of(repo: &TempRepo, path: &str) -> String {
+        worktree_file_patch(&repo.location, WorktreeDiff::Unstaged, &[path]).unwrap()
+    }
+
+    fn read(repo: &TempRepo, path: &str) -> Vec<u8> {
+        std::fs::read(repo.dir.path().join(path)).unwrap()
+    }
+
+    fn read_text(repo: &TempRepo, path: &str) -> String {
+        String::from_utf8(read(repo, path)).unwrap().replace("\r\n", "\n")
+    }
+
+    fn two_changes(repo: &TempRepo, path: &str) -> String {
+        repo.write(path, &numbered(30));
+        repo.commit("first");
+        let edited = numbered(30).replace("line3\n", "THREE\n").replace("line25\n", "TWENTYFIVE\n");
+        repo.write(path, &edited);
+        patch_of(repo, path)
+    }
+
+    #[test]
+    fn discarding_a_hunk_reverses_only_that_hunk() {
+        let repo = TempRepo::new();
+        let patch = two_changes(&repo, "a.txt");
+        assert_eq!(split(&patch).1.len(), 2);
+
+        discard_hunk(&repo.location, &patch, 0).unwrap();
+
+        let text = read_text(&repo, "a.txt");
+        assert!(text.contains("line3\n"));
+        assert!(!text.contains("THREE"));
+        assert!(text.contains("TWENTYFIVE\n"));
+    }
+
+    #[test]
+    fn discarding_the_second_hunk_keeps_the_first() {
+        let repo = TempRepo::new();
+        let patch = two_changes(&repo, "a.txt");
+
+        discard_hunk(&repo.location, &patch, 1).unwrap();
+
+        let text = read_text(&repo, "a.txt");
+        assert!(text.contains("THREE\n"));
+        assert!(text.contains("line25\n"));
+        assert!(!text.contains("TWENTYFIVE"));
+    }
+
+    #[test]
+    fn discarding_the_only_hunk_brings_back_the_index_content() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", &numbered(10));
+        repo.commit("first");
+        repo.write("a.txt", &numbered(10).replace("line5\n", "FIVE\n"));
+        let patch = patch_of(&repo, "a.txt");
+
+        discard_hunk(&repo.location, &patch, 0).unwrap();
+
+        assert_eq!(patch_of(&repo, "a.txt"), "");
+    }
+
+    #[test]
+    fn the_staged_part_stays_when_an_unstaged_hunk_is_discarded() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", &numbered(30));
+        repo.commit("first");
+        repo.write("a.txt", &numbered(30).replace("line3\n", "THREE\n"));
+        repo.git(&["add", "a.txt"]);
+        let both = numbered(30).replace("line3\n", "THREE\n").replace("line25\n", "TWENTYFIVE\n");
+        repo.write("a.txt", &both);
+        let patch = patch_of(&repo, "a.txt");
+
+        discard_hunk(&repo.location, &patch, 0).unwrap();
+
+        let text = read_text(&repo, "a.txt");
+        assert!(text.contains("THREE\n"));
+        assert!(text.contains("line25\n"));
+        assert_eq!(repo.status().groups().staged.len(), 1);
+        assert_eq!(patch_of(&repo, "a.txt"), "");
+    }
+
+    #[test]
+    fn discarding_the_hunk_of_a_deleted_file_brings_the_file_back() {
+        let repo = TempRepo::new();
+        repo.write("gone.txt", &numbered(5));
+        repo.commit("first");
+        std::fs::remove_file(repo.dir.path().join("gone.txt")).unwrap();
+        let patch = patch_of(&repo, "gone.txt");
+
+        discard_hunk(&repo.location, &patch, 0).unwrap();
+
+        assert_eq!(patch_of(&repo, "gone.txt"), "");
+        assert!(repo.dir.path().join("gone.txt").exists());
+    }
+
+    #[test]
+    fn a_file_with_windows_line_endings_is_restored_byte_for_byte() {
+        let repo = TempRepo::new();
+        let original = numbered(30).replace('\n', "\r\n");
+        repo.write("a.txt", &original);
+        repo.commit("first");
+        let edited = original.replace("line3\r\n", "THREE\r\n").replace("line25\r\n", "TWENTYFIVE\r\n");
+        repo.write("a.txt", &edited);
+        let patch = patch_of(&repo, "a.txt");
+
+        discard_hunk(&repo.location, &patch, 0).unwrap();
+
+        let expected = original.replace("line25\r\n", "TWENTYFIVE\r\n");
+        assert_eq!(String::from_utf8(read(&repo, "a.txt")).unwrap(), expected);
+    }
+
+    #[test]
+    fn a_file_that_changed_after_the_patch_gives_a_git_error_and_no_change() {
+        let repo = TempRepo::new();
+        let patch = two_changes(&repo, "a.txt");
+        let changed = numbered(30).replace("line3\n", "OTHER\n").replace("line25\n", "TWENTYFIVE\n");
+        repo.write("a.txt", &changed);
+        let before = read(&repo, "a.txt");
+
+        let error = discard_hunk(&repo.location, &patch, 0).unwrap_err();
+
+        assert!(matches!(error, CommandError::Failed(_)), "{error:?}");
+        assert_eq!(read(&repo, "a.txt"), before);
+    }
+
+    #[test]
+    fn an_unknown_hunk_gives_an_error_and_no_change() {
+        let repo = TempRepo::new();
+        let patch = two_changes(&repo, "a.txt");
+        let before = read(&repo, "a.txt");
+
+        let error = discard_hunk(&repo.location, &patch, 5).unwrap_err();
+
+        assert!(matches!(error, CommandError::Failed(_)), "{error:?}");
+        assert_eq!(read(&repo, "a.txt"), before);
+    }
+
+    #[test]
+    fn discards_a_hunk_in_a_wsl_repository() {
+        let Some(scratch) = crate::testutil::WslScratch::create() else {
+            return;
+        };
+        let location = RepoLocation::parse(&scratch.unc()).unwrap();
+        location.run_checked(&["init", "-q", "-b", "main"]).unwrap();
+        location.run_checked(&["config", "user.name", "Tester"]).unwrap();
+        location.run_checked(&["config", "user.email", "t@example.com"]).unwrap();
+        let file = std::path::Path::new(&scratch.unc()).join("a b.txt");
+        std::fs::write(&file, numbered(30)).unwrap();
+        location.run_checked(&["add", "a b.txt"]).unwrap();
+        location.run_checked(&["commit", "-q", "-m", "first"]).unwrap();
+        let edited = numbered(30).replace("line3\n", "THREE\n").replace("line25\n", "TWENTYFIVE\n");
+        std::fs::write(&file, edited).unwrap();
+        let patch = worktree_file_patch(&location, WorktreeDiff::Unstaged, &["a b.txt"]).unwrap();
+
+        discard_hunk(&location, &patch, 0).unwrap();
+
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("line3\n"));
+        assert!(text.contains("TWENTYFIVE\n"));
+    }
+
+    #[test]
+    fn a_path_with_spaces_and_non_ascii_characters_works() {
+        let repo = TempRepo::new();
+        let patch = two_changes(&repo, "新 資料夾/檔 案.txt");
+
+        discard_hunk(&repo.location, &patch, 0).unwrap();
+
+        let text = read_text(&repo, "新 資料夾/檔 案.txt");
+        assert!(!text.contains("THREE"));
+        assert!(text.contains("TWENTYFIVE"));
+    }
+}
