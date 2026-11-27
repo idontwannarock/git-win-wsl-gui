@@ -14,6 +14,7 @@
 ## 4. Slice: UI (blocked by 3)
 
 - [x] 4.1 The diff of an unstaged file stores the hovered line (`on_line_hover`), sits in a `div` with a right-click menu `Discard this hunk`, and the confirmation runs `discard_hunk`.
+- [x] 4.4 Review fixes: `discard_hunk` takes the one-hunk patch (no index), `hunk_patch` drops `old mode` and `new mode` lines, `HoverTracker` replaces the plain hovered field (design D8), and `finish_working_patch` resets it. Checked by hand: the item stays enabled after the pointer moves down or up between lines, and is grey on a hunk header.
 - [x] 4.3 A failed index action keeps its error (`Working.action_error`, design D7). Found in the hand check of 4.2: a refused hunk discard showed no error, and neither did a failed `Stage all`.
 - [x] 4.2 Check by hand in the debug exe on a temp repository: hover side of an added line, a removed line, and a context line; the menu item enabled and disabled; `Cancel`; `Discard` with two hunks (only one goes); a staged diff (item disabled); an untracked file (item disabled); a changed file after the diff was drawn (git error, no change). Result: checked by hand: a removed line (hunk found on the old side), an added line, the hunk header (item grey), an untracked file (item grey), two hunks (only the chosen one went), a file changed after the question (git error shown, file unchanged). Not checked by hand: a context line, `Cancel`, a staged diff (same check as the untracked file: the selected file must be unstaged and restorable).
 

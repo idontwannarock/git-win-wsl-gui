@@ -3,7 +3,7 @@ use crate::repo_view::RepoView;
 use crate::keyboard::{ListNav, Step, list_region, stepped};
 use gitcore::diff::worktree_file_patch;
 use gitcore::exec::CommandError;
-use gitcore::hunk::{PatchSide, discard_hunk, hunk_at};
+use gitcore::hunk::{PatchSide, discard_hunk, hunk_at, hunk_patch};
 use gitcore::index::{amend, commit, discard, discard_all, last_message, stage, stage_all, unstage};
 use gitcore::runner::RepoLocation;
 use gitcore::status::{
@@ -39,11 +39,39 @@ pub enum Mode {
     Changes,
 }
 
+#[derive(Default)]
+struct HoverTracker {
+    depth: usize,
+    line: Option<DiffLinePosition>,
+}
+
+impl HoverTracker {
+    fn enter(&mut self, position: DiffLinePosition) {
+        self.depth += 1;
+        self.line = Some(position);
+    }
+
+    fn leave(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+        if self.depth == 0 {
+            self.line = None;
+        }
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    fn line(&self) -> Option<&DiffLinePosition> {
+        self.line.as_ref()
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum DiscardTarget {
     File(String),
     All,
-    Hunk { path: String, patch: String, index: usize },
+    Hunk { path: String, patch: String },
 }
 
 
@@ -61,13 +89,9 @@ impl DiscardPrompt {
         }
     }
 
-    fn ask_hunk(&mut self, file: Option<&WorkingFile>, patch: &str, index: usize) {
-        if let Some(file) = file.filter(|file| file.can_restore()) {
-            self.0 = Some(DiscardTarget::Hunk {
-                path: file.path.clone(),
-                patch: patch.to_owned(),
-                index,
-            });
+    fn ask_hunk(&mut self, file: &WorkingFile, patch: &str) {
+        if file.can_restore() {
+            self.0 = Some(DiscardTarget::Hunk { path: file.path.clone(), patch: patch.to_owned() });
         }
     }
 
@@ -130,7 +154,7 @@ pub struct Working {
     pub selected: Option<(Side, String)>,
     pub patch: Option<Load<Entity<DiffState>>>,
     patch_text: String,
-    hovered: Option<DiffLinePosition>,
+    hovered: HoverTracker,
     pub error: Option<String>,
     action_error: Option<String>,
     staged_nav: ListNav,
@@ -153,7 +177,7 @@ impl Working {
             selected: None,
             patch: None,
             patch_text: String::new(),
-            hovered: None,
+            hovered: HoverTracker::default(),
             error: None,
             action_error: None,
             staged_nav: ListNav::new(cx),
@@ -209,15 +233,16 @@ impl Working {
         }
     }
 
-    fn hovered_hunk(&self) -> Option<(WorkingFile, String, usize)> {
+    fn hovered_hunk(&self) -> Option<(WorkingFile, String)> {
         let file = self.selected_unstaged().filter(|file| file.can_restore())?;
-        let position = self.hovered.as_ref().filter(|position| position.path() == file.path.as_str())?;
+        let position = self.hovered.line().filter(|position| position.path() == file.path.as_str())?;
         let side = match position.side() {
             DiffSide::Original => PatchSide::Old,
             DiffSide::Modified => PatchSide::New,
         };
         let index = hunk_at(&self.patch_text, side, position.line())?;
-        Some((file.clone(), self.patch_text.clone(), index))
+        let patch = hunk_patch(&self.patch_text, index)?;
+        Some((file.clone(), patch))
     }
 
     fn can_discard_selected(&self) -> bool {
@@ -436,8 +461,8 @@ impl RepoView {
                     self.run_index_action(move |location| discard(location, &file), cx);
                 }
             }
-            Some(DiscardTarget::Hunk { patch, index, .. }) => {
-                self.run_index_action(move |location| discard_hunk(location, &patch, index), cx);
+            Some(DiscardTarget::Hunk { patch, .. }) => {
+                self.run_index_action(move |location| discard_hunk(location, &patch), cx);
             }
             Some(DiscardTarget::All) => {
                 let files = files.to_vec();
@@ -449,11 +474,14 @@ impl RepoView {
 
     pub fn set_hovered_line(&mut self, position: Option<DiffLinePosition>) {
         if let Some(graph) = self.graph_mut() {
-            graph.working.hovered = position;
+            match position {
+                Some(position) => graph.working.hovered.enter(position),
+                None => graph.working.hovered.leave(),
+            }
         }
     }
 
-    pub fn hunk_under_pointer(&self) -> Option<(WorkingFile, String, usize)> {
+    pub fn hunk_under_pointer(&self) -> Option<(WorkingFile, String)> {
         let working = &self.graph()?.working;
         if working.busy() {
             return None;
@@ -461,11 +489,11 @@ impl RepoView {
         working.hovered_hunk()
     }
 
-    pub fn ask_discard_hunk(&mut self, file: WorkingFile, patch: String, index: usize, cx: &mut Context<Self>) {
+    pub fn ask_discard_hunk(&mut self, file: WorkingFile, patch: String, cx: &mut Context<Self>) {
         let Some(graph) = self.graph_mut() else {
             return;
         };
-        graph.working.discard.ask_hunk(Some(&file), &patch, index);
+        graph.working.discard.ask_hunk(&file, &patch);
         cx.notify();
     }
 
@@ -576,6 +604,7 @@ impl RepoView {
                 if !showing || working.patch_text != text {
                     working.patch = Some(Load::Ready(cx.new(|cx| DiffState::new(files, cx))));
                     working.patch_text = text;
+                    working.hovered.reset();
                 }
             }
             Err(message) if !showing => working.patch = Some(Load::Failed(message)),
@@ -745,8 +774,8 @@ fn discard_hunk_menu(
             PopupMenuItem::new("Discard this hunk")
                 .disabled(pick.is_none())
                 .on_click(move |_, _, cx| {
-                    if let Some((file, patch, index)) = pick.clone() {
-                        view.update(cx, |this, cx| this.ask_discard_hunk(file, patch, index, cx));
+                    if let Some((file, patch)) = pick.clone() {
+                        view.update(cx, |this, cx| this.ask_discard_hunk(file, patch, cx));
                     }
                 }),
         )
@@ -1088,11 +1117,76 @@ mod tests {
         assert_eq!(prompt.target(), Some(&DiscardTarget::File("a.txt".to_owned())));
     }
 
+    fn at(line: usize) -> DiffLinePosition {
+        DiffLinePosition::new("a.txt", DiffSide::Modified, line)
+    }
+
+    #[test]
+    fn a_line_stays_hovered_until_the_pointer_leaves_it() {
+        let mut hover = HoverTracker::default();
+        assert_eq!(hover.line(), None);
+
+        hover.enter(at(3));
+        assert_eq!(hover.line(), Some(&at(3)));
+
+        hover.leave();
+        assert_eq!(hover.line(), None);
+    }
+
+    #[test]
+    fn moving_to_the_next_line_keeps_it_when_the_leave_of_the_old_line_comes_last() {
+        let mut hover = HoverTracker::default();
+        hover.enter(at(3));
+
+        hover.enter(at(4));
+        hover.leave();
+
+        assert_eq!(hover.line(), Some(&at(4)));
+    }
+
+    #[test]
+    fn moving_to_the_next_line_keeps_it_when_the_leave_of_the_old_line_comes_first() {
+        let mut hover = HoverTracker::default();
+        hover.enter(at(3));
+
+        hover.leave();
+        hover.enter(at(4));
+
+        assert_eq!(hover.line(), Some(&at(4)));
+    }
+
+    #[test]
+    fn leaving_the_last_line_clears_it_and_an_extra_leave_changes_nothing() {
+        let mut hover = HoverTracker::default();
+        hover.enter(at(3));
+        hover.enter(at(4));
+        hover.leave();
+        hover.leave();
+        assert_eq!(hover.line(), None);
+
+        hover.leave();
+        hover.enter(at(5));
+        assert_eq!(hover.line(), Some(&at(5)));
+    }
+
+    #[test]
+    fn a_reset_forgets_the_line_and_the_pending_leaves() {
+        let mut hover = HoverTracker::default();
+        hover.enter(at(3));
+        hover.enter(at(4));
+
+        hover.reset();
+        assert_eq!(hover.line(), None);
+
+        hover.enter(at(6));
+        hover.leave();
+        assert_eq!(hover.line(), None);
+    }
+
     fn hunk_target() -> DiscardTarget {
         DiscardTarget::Hunk {
             path: "a.txt".to_owned(),
             patch: "patch".to_owned(),
-            index: 1,
         }
     }
 
@@ -1100,17 +1194,16 @@ mod tests {
     fn a_hunk_discard_is_asked_only_for_a_tracked_unstaged_file_that_changed() {
         let mut prompt = DiscardPrompt::default();
 
-        prompt.ask_hunk(None, "patch", 1);
         assert_eq!(prompt.target(), None);
 
         let staged = file("a.txt", FileState::Changed(ChangeKind::Modified), WorktreeDiff::Staged);
-        prompt.ask_hunk(Some(&staged), "patch", 1);
+        prompt.ask_hunk(&staged, "patch");
         assert_eq!(prompt.target(), None);
 
-        prompt.ask_hunk(Some(&untracked()), "patch", 1);
+        prompt.ask_hunk(&untracked(), "patch");
         assert_eq!(prompt.target(), None);
 
-        prompt.ask_hunk(Some(&modified()), "patch", 1);
+        prompt.ask_hunk(&modified(), "patch");
         assert_eq!(prompt.target(), Some(&hunk_target()));
 
         prompt.cancel();
@@ -1120,7 +1213,7 @@ mod tests {
     #[test]
     fn a_hunk_question_ends_when_its_file_can_no_longer_be_restored() {
         let mut prompt = DiscardPrompt::default();
-        prompt.ask_hunk(Some(&modified()), "patch", 1);
+        prompt.ask_hunk(&modified(), "patch");
 
         prompt.keep_if_discardable(&[modified()]);
         assert_eq!(prompt.target(), Some(&hunk_target()));
@@ -1128,7 +1221,7 @@ mod tests {
         prompt.keep_if_discardable(&[untracked()]);
         assert_eq!(prompt.target(), None);
 
-        prompt.ask_hunk(Some(&modified()), "patch", 1);
+        prompt.ask_hunk(&modified(), "patch");
         prompt.keep_if_discardable(&[]);
         assert_eq!(prompt.target(), None);
     }
@@ -1136,15 +1229,14 @@ mod tests {
     #[test]
     fn a_hunk_question_keeps_the_patch_that_was_shown_when_it_was_asked() {
         let mut prompt = DiscardPrompt::default();
-        prompt.ask_hunk(Some(&modified()), "first patch", 0);
-        prompt.ask_hunk(Some(&modified()), "second patch", 2);
+        prompt.ask_hunk(&modified(), "first patch");
+        prompt.ask_hunk(&modified(), "second patch");
 
         assert_eq!(
             prompt.target(),
             Some(&DiscardTarget::Hunk {
                 path: "a.txt".to_owned(),
                 patch: "second patch".to_owned(),
-                index: 2,
             })
         );
     }

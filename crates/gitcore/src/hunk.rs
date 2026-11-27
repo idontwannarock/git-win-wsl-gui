@@ -61,14 +61,15 @@ pub fn hunk_at(patch: &str, side: PatchSide, line: usize) -> Option<usize> {
 pub fn hunk_patch(patch: &str, index: usize) -> Option<String> {
     let (header, hunks) = split(patch);
     let hunk = hunks.get(index)?;
+    let header: String = header
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("old mode ") && !line.starts_with("new mode "))
+        .collect();
     Some(format!("{header}{}", hunk.text))
 }
 
-pub fn discard_hunk(location: &RepoLocation, patch: &str, index: usize) -> Result<(), CommandError> {
-    let Some(single) = hunk_patch(patch, index) else {
-        return Err(CommandError::Failed(format!("no hunk {index} in the patch")));
-    };
-    let output = location.run_with_input(&["apply", "-R", "--whitespace=nowarn", "-"], single.as_bytes())?;
+pub fn discard_hunk(location: &RepoLocation, hunk: &str) -> Result<(), CommandError> {
+    let output = location.run_with_input(&["apply", "-R", "--whitespace=nowarn", "-"], hunk.as_bytes())?;
     if output.success() {
         return Ok(());
     }
@@ -185,6 +186,39 @@ index 1111111..2222222 100644
     }
 
     #[test]
+    fn a_hunk_patch_drops_the_mode_change_of_the_file() {
+        let patch = "\
+diff --git a/a.sh b/a.sh
+old mode 100644
+new mode 100755
+index 1111111..2222222
+--- a/a.sh
++++ b/a.sh
+@@ -1 +1 @@
+-old
++new
+";
+        let single = hunk_patch(patch, 0).unwrap();
+
+        assert!(!single.contains("mode"), "{single}");
+        assert!(single.contains("--- a/a.sh\n+++ b/a.sh\n@@ -1 +1 @@\n-old\n+new\n"));
+    }
+
+    #[test]
+    fn a_hunk_patch_keeps_the_mode_of_a_deleted_file() {
+        let patch = "\
+diff --git a/a.sh b/a.sh
+deleted file mode 100644
+index 1111111..0000000
+--- a/a.sh
++++ /dev/null
+@@ -1 +0,0 @@
+-old
+";
+        assert_eq!(hunk_patch(patch, 0).unwrap(), patch);
+    }
+
+    #[test]
     fn a_hunk_patch_keeps_the_no_newline_marker() {
         let patch = "\
 --- a/a.txt
@@ -196,6 +230,10 @@ index 1111111..2222222 100644
 \\ No newline at end of file
 ";
         assert_eq!(hunk_patch(patch, 0).unwrap(), patch);
+    }
+
+    fn discard_nth(location: &RepoLocation, patch: &str, index: usize) -> Result<(), CommandError> {
+        discard_hunk(location, &hunk_patch(patch, index).unwrap())
     }
 
     fn numbered(count: usize) -> String {
@@ -228,7 +266,7 @@ index 1111111..2222222 100644
         let patch = two_changes(&repo, "a.txt");
         assert_eq!(split(&patch).1.len(), 2);
 
-        discard_hunk(&repo.location, &patch, 0).unwrap();
+        discard_nth(&repo.location, &patch, 0).unwrap();
 
         let text = read_text(&repo, "a.txt");
         assert!(text.contains("line3\n"));
@@ -241,7 +279,7 @@ index 1111111..2222222 100644
         let repo = TempRepo::new();
         let patch = two_changes(&repo, "a.txt");
 
-        discard_hunk(&repo.location, &patch, 1).unwrap();
+        discard_nth(&repo.location, &patch, 1).unwrap();
 
         let text = read_text(&repo, "a.txt");
         assert!(text.contains("THREE\n"));
@@ -257,7 +295,7 @@ index 1111111..2222222 100644
         repo.write("a.txt", &numbered(10).replace("line5\n", "FIVE\n"));
         let patch = patch_of(&repo, "a.txt");
 
-        discard_hunk(&repo.location, &patch, 0).unwrap();
+        discard_nth(&repo.location, &patch, 0).unwrap();
 
         assert_eq!(patch_of(&repo, "a.txt"), "");
     }
@@ -273,7 +311,7 @@ index 1111111..2222222 100644
         repo.write("a.txt", &both);
         let patch = patch_of(&repo, "a.txt");
 
-        discard_hunk(&repo.location, &patch, 0).unwrap();
+        discard_nth(&repo.location, &patch, 0).unwrap();
 
         let text = read_text(&repo, "a.txt");
         assert!(text.contains("THREE\n"));
@@ -290,7 +328,7 @@ index 1111111..2222222 100644
         std::fs::remove_file(repo.dir.path().join("gone.txt")).unwrap();
         let patch = patch_of(&repo, "gone.txt");
 
-        discard_hunk(&repo.location, &patch, 0).unwrap();
+        discard_nth(&repo.location, &patch, 0).unwrap();
 
         assert_eq!(patch_of(&repo, "gone.txt"), "");
         assert!(repo.dir.path().join("gone.txt").exists());
@@ -306,7 +344,7 @@ index 1111111..2222222 100644
         repo.write("a.txt", &edited);
         let patch = patch_of(&repo, "a.txt");
 
-        discard_hunk(&repo.location, &patch, 0).unwrap();
+        discard_nth(&repo.location, &patch, 0).unwrap();
 
         let expected = original.replace("line25\r\n", "TWENTYFIVE\r\n");
         assert_eq!(String::from_utf8(read(&repo, "a.txt")).unwrap(), expected);
@@ -320,23 +358,12 @@ index 1111111..2222222 100644
         repo.write("a.txt", &changed);
         let before = read(&repo, "a.txt");
 
-        let error = discard_hunk(&repo.location, &patch, 0).unwrap_err();
+        let error = discard_nth(&repo.location, &patch, 0).unwrap_err();
 
         assert!(matches!(error, CommandError::Failed(_)), "{error:?}");
         assert_eq!(read(&repo, "a.txt"), before);
     }
 
-    #[test]
-    fn an_unknown_hunk_gives_an_error_and_no_change() {
-        let repo = TempRepo::new();
-        let patch = two_changes(&repo, "a.txt");
-        let before = read(&repo, "a.txt");
-
-        let error = discard_hunk(&repo.location, &patch, 5).unwrap_err();
-
-        assert!(matches!(error, CommandError::Failed(_)), "{error:?}");
-        assert_eq!(read(&repo, "a.txt"), before);
-    }
 
     #[test]
     fn discards_a_hunk_in_a_wsl_repository() {
@@ -355,7 +382,7 @@ index 1111111..2222222 100644
         std::fs::write(&file, edited).unwrap();
         let patch = worktree_file_patch(&location, WorktreeDiff::Unstaged, &["a b.txt"]).unwrap();
 
-        discard_hunk(&location, &patch, 0).unwrap();
+        discard_nth(&location, &patch, 0).unwrap();
 
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("line3\n"));
@@ -367,7 +394,7 @@ index 1111111..2222222 100644
         let repo = TempRepo::new();
         let patch = two_changes(&repo, "新 資料夾/檔 案.txt");
 
-        discard_hunk(&repo.location, &patch, 0).unwrap();
+        discard_nth(&repo.location, &patch, 0).unwrap();
 
         let text = read_text(&repo, "新 資料夾/檔 案.txt");
         assert!(!text.contains("THREE"));
