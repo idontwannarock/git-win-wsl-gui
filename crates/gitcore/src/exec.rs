@@ -2,10 +2,10 @@ use crate::runner::{RepoLocation, Runner};
 use crate::trace;
 use std::ffi::OsStr;
 use std::fmt;
-use std::io;
+use std::io::{self, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 use std::time::Instant;
 
@@ -116,6 +116,10 @@ impl RepoLocation {
         run_command(self.command(args))
     }
 
+    pub fn run_with_input(&self, args: &[&str], input: &[u8]) -> Result<GitOutput, RunError> {
+        execute(self.command(args), Some(input))
+    }
+
     pub fn run_checked(&self, args: &[&str]) -> Result<Vec<u8>, CommandError> {
         let output = self.run(args)?;
         if output.success() {
@@ -132,11 +136,30 @@ pub(crate) fn hide_window(command: &mut Command) {
     command.creation_flags(CREATE_NO_WINDOW);
 }
 
-pub fn run_command(mut command: Command) -> Result<GitOutput, RunError> {
+fn output_with_input(command: &mut Command, input: &[u8]) -> io::Result<Output> {
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(move || stdin.write_all(input));
+        let output = child.wait_with_output();
+        writer.join().ok();
+        output
+    })
+}
+
+pub fn run_command(command: Command) -> Result<GitOutput, RunError> {
+    execute(command, None)
+}
+
+fn execute(mut command: Command, input: Option<&[u8]>) -> Result<GitOutput, RunError> {
     hide_window(&mut command);
     let program = command.get_program().to_string_lossy().into_owned();
     let started = Instant::now();
-    let result = command.output();
+    let result = match input {
+        Some(input) => output_with_input(&mut command, input),
+        None => command.output(),
+    };
     trace::record(|| {
         format!(
             "{} -> {}",
