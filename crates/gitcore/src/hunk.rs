@@ -58,18 +58,184 @@ pub fn hunk_at(patch: &str, side: PatchSide, line: usize) -> Option<usize> {
     })
 }
 
+fn without_mode_lines(header: &str) -> String {
+    header
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("old mode ") && !line.starts_with("new mode "))
+        .collect()
+}
+
 pub fn hunk_patch(patch: &str, index: usize) -> Option<String> {
     let (header, hunks) = split(patch);
     let hunk = hunks.get(index)?;
-    let header: String = header
-        .split_inclusive('\n')
-        .filter(|line| !line.starts_with("old mode ") && !line.starts_with("new mode "))
-        .collect();
-    Some(format!("{header}{}", hunk.text))
+    Some(format!("{}{}", without_mode_lines(header), hunk.text))
 }
 
-pub fn discard_hunk(location: &RepoLocation, hunk: &str) -> Result<(), CommandError> {
-    let output = location.run_with_input(&["apply", "-R", "--whitespace=nowarn", "-"], hunk.as_bytes())?;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineSpan {
+    pub start_side: PatchSide,
+    pub start: usize,
+    pub end_side: PatchSide,
+    pub end: usize,
+}
+
+struct BodyLine<'a> {
+    text: &'a str,
+    old: Option<usize>,
+    new: Option<usize>,
+}
+
+impl BodyLine<'_> {
+    fn kind(&self) -> char {
+        self.text.chars().next().unwrap_or(' ')
+    }
+
+    fn number(&self, side: PatchSide) -> Option<usize> {
+        match side {
+            PatchSide::Old => self.old,
+            PatchSide::New => self.new,
+        }
+    }
+}
+
+fn body_lines<'a>(hunk: &Hunk<'a>) -> Vec<BodyLine<'a>> {
+    let (mut old, mut new) = (hunk.old.start, hunk.new.start);
+    hunk.text
+        .split_inclusive('\n')
+        .skip(1)
+        .map(|text| {
+            let mut line = BodyLine { text, old: None, new: None };
+            match line.kind() {
+                '-' => {
+                    line.old = Some(old);
+                    old += 1;
+                }
+                '+' => {
+                    line.new = Some(new);
+                    new += 1;
+                }
+                '\\' => {}
+                _ => {
+                    line.old = Some(old);
+                    line.new = Some(new);
+                    old += 1;
+                    new += 1;
+                }
+            }
+            line
+        })
+        .collect()
+}
+
+fn selected_lines(lines: &[&BodyLine], span: LineSpan) -> Option<Vec<bool>> {
+    if span.start_side == span.end_side {
+        let range = span.start.min(span.end)..=span.start.max(span.end);
+        return Some(
+            lines
+                .iter()
+                .map(|line| line.number(span.start_side).is_some_and(|number| range.contains(&number)))
+                .collect(),
+        );
+    }
+    let find = |side, number| lines.iter().position(|line| line.number(side) == Some(number));
+    let (start, end) = (find(span.start_side, span.start)?, find(span.end_side, span.end)?);
+    let range = start.min(end)..=start.max(end);
+    Some((0..lines.len()).map(|index| range.contains(&index)).collect())
+}
+
+fn heading<'a>(hunk: &Hunk<'a>) -> &'a str {
+    let header = hunk.text.split_inclusive('\n').next().unwrap_or_default();
+    let rest = header.strip_prefix("@@ ").unwrap_or_default();
+    rest.find(" @@").map_or("\n", |end| &rest[end + 3..])
+}
+
+struct CutHunk {
+    body: String,
+    old_count: usize,
+    new_count: usize,
+    changed: bool,
+}
+
+fn cut_hunk(lines: &[BodyLine], picks: &[bool]) -> CutHunk {
+    let mut cut = CutHunk { body: String::new(), old_count: 0, new_count: 0, changed: false };
+    let mut kept_previous = true;
+    for (index, (line, &picked)) in lines.iter().zip(picks).enumerate() {
+        match line.kind() {
+            '\\' => {
+                let after_removed = index > 0 && lines[index - 1].kind() == '-';
+                let line_stays_after = lines[index + 1..]
+                    .iter()
+                    .zip(&picks[index + 1..])
+                    .any(|(later, &later_picked)| later.kind() == '+' && !later_picked);
+                if kept_previous && !(after_removed && line_stays_after) {
+                    cut.body.push_str(line.text);
+                }
+                continue;
+            }
+            '-' if !picked => {
+                kept_previous = false;
+                continue;
+            }
+            '-' => {
+                cut.body.push_str(line.text);
+                cut.old_count += 1;
+                cut.changed = true;
+            }
+            '+' if picked => {
+                cut.body.push_str(line.text);
+                cut.new_count += 1;
+                cut.changed = true;
+            }
+            '+' => {
+                cut.body.push(' ');
+                cut.body.push_str(&line.text[1..]);
+                cut.old_count += 1;
+                cut.new_count += 1;
+            }
+            _ => {
+                cut.body.push_str(line.text);
+                cut.old_count += 1;
+                cut.new_count += 1;
+            }
+        }
+        kept_previous = true;
+    }
+    cut
+}
+
+pub fn lines_patch(patch: &str, span: LineSpan) -> Option<String> {
+    let (header, hunks) = split(patch);
+    let bodies: Vec<Vec<BodyLine>> = hunks.iter().map(body_lines).collect();
+    let flat: Vec<&BodyLine> = bodies.iter().flatten().collect();
+    let selected = selected_lines(&flat, span)?;
+    let mut patch_text = without_mode_lines(header);
+    let mut emitted = false;
+    let mut offset = 0;
+    let mut shift: isize = 0;
+    for (hunk, lines) in hunks.iter().zip(&bodies) {
+        let cut = cut_hunk(lines, &selected[offset..offset + lines.len()]);
+        offset += lines.len();
+        let new_offset = if hunk.new.is_empty() { hunk.new.start } else { hunk.new.start - 1 };
+        let old_offset = new_offset.saturating_add_signed(shift);
+        let old_start = if cut.old_count == 0 { old_offset } else { old_offset + 1 };
+        shift += cut.old_count as isize - cut.new_count as isize;
+        if cut.changed {
+            emitted = true;
+            patch_text.push_str(&format!(
+                "@@ -{old_start},{} +{},{} @@{}",
+                cut.old_count,
+                hunk.new.start,
+                cut.new_count,
+                heading(hunk)
+            ));
+            patch_text.push_str(&cut.body);
+        }
+    }
+    emitted.then_some(patch_text)
+}
+
+pub fn discard_patch(location: &RepoLocation, patch: &str) -> Result<(), CommandError> {
+    let output = location.run_with_input(&["apply", "-R", "--whitespace=nowarn", "-"], patch.as_bytes())?;
     if output.success() {
         return Ok(());
     }
@@ -232,8 +398,226 @@ index 1111111..0000000
         assert_eq!(hunk_patch(patch, 0).unwrap(), patch);
     }
 
+    const THREE_ADDED: &str = "\
+diff --git a/a.txt b/a.txt
+index 1111111..2222222 100644
+--- a/a.txt
++++ b/a.txt
+@@ -1,2 +1,5 @@
+ one
++x
++y
++z
+ two
+";
+
+    const THREE_REMOVED: &str = "\
+--- a/a.txt
++++ b/a.txt
+@@ -1,4 +1,2 @@
+ one
+-two
+-three
+ four
+";
+
+    const REPLACED: &str = "\
+--- a/a.txt
++++ b/a.txt
+@@ -1,3 +1,3 @@
+ a
+-b
++B
+ c
+";
+
+    fn span(start_side: PatchSide, start: usize, end_side: PatchSide, end: usize) -> LineSpan {
+        LineSpan { start_side, start, end_side, end }
+    }
+
+    fn new_lines(start: usize, end: usize) -> LineSpan {
+        span(PatchSide::New, start, PatchSide::New, end)
+    }
+
+    fn old_lines(start: usize, end: usize) -> LineSpan {
+        span(PatchSide::Old, start, PatchSide::Old, end)
+    }
+
+    fn body_of(patch: &str) -> &str {
+        &patch[patch.find("@@").unwrap()..]
+    }
+
+    #[test]
+    fn one_added_line_of_three_is_kept_and_the_others_become_context() {
+        let cut = lines_patch(THREE_ADDED, new_lines(3, 3)).unwrap();
+
+        assert!(cut.starts_with("diff --git a/a.txt b/a.txt\n"));
+        assert_eq!(body_of(&cut), "@@ -1,4 +1,5 @@\n one\n x\n+y\n z\n two\n");
+    }
+
+    #[test]
+    fn one_removed_line_is_kept_and_the_other_removed_line_is_dropped() {
+        let cut = lines_patch(THREE_REMOVED, old_lines(2, 2)).unwrap();
+
+        assert_eq!(body_of(&cut), "@@ -1,3 +1,2 @@\n one\n-two\n four\n");
+    }
+
+    #[test]
+    fn a_span_on_one_side_skips_the_lines_of_the_other_side() {
+        let cut = lines_patch(REPLACED, new_lines(1, 3)).unwrap();
+
+        assert_eq!(body_of(&cut), "@@ -1,2 +1,3 @@\n a\n+B\n c\n");
+    }
+
+    #[test]
+    fn a_span_that_ends_on_the_other_side_takes_the_lines_between_in_patch_order() {
+        let forward = lines_patch(REPLACED, span(PatchSide::Old, 2, PatchSide::New, 2)).unwrap();
+        let backward = lines_patch(REPLACED, span(PatchSide::New, 2, PatchSide::Old, 2)).unwrap();
+
+        assert_eq!(body_of(&forward), "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n");
+        assert_eq!(forward, backward);
+    }
+
+    #[test]
+    fn a_span_may_run_backward_on_one_side() {
+        let cut = lines_patch(THREE_ADDED, new_lines(3, 2)).unwrap();
+
+        assert_eq!(body_of(&cut), "@@ -1,3 +1,5 @@\n one\n+x\n+y\n z\n two\n");
+    }
+
+    #[test]
+    fn a_span_across_two_hunks_keeps_a_line_of_each_and_moves_the_old_start() {
+        let cut = lines_patch(TWO_HUNKS, new_lines(3, 21)).unwrap();
+
+        assert_eq!(
+            body_of(&cut),
+            "@@ -2,2 +2,3 @@\n two\n+THREE\n four\n@@ -19,2 +20,3 @@\n twenty\n+extra\n twentyone\n"
+        );
+    }
+
+    #[test]
+    fn a_hunk_with_no_selected_change_is_left_out_and_adds_no_shift() {
+        let cut = lines_patch(TWO_HUNKS, new_lines(21, 21)).unwrap();
+
+        assert_eq!(body_of(&cut), "@@ -20,2 +20,3 @@\n twenty\n+extra\n twentyone\n");
+    }
+
+    #[test]
+    fn a_selection_of_context_lines_only_gives_nothing() {
+        assert_eq!(lines_patch(TWO_HUNKS, new_lines(2, 2)), None);
+        assert_eq!(lines_patch(TWO_HUNKS, old_lines(2, 2)), None);
+    }
+
+    #[test]
+    fn a_span_that_matches_no_line_gives_nothing() {
+        assert_eq!(lines_patch(TWO_HUNKS, new_lines(100, 100)), None);
+        assert_eq!(lines_patch(TWO_HUNKS, span(PatchSide::Old, 3, PatchSide::New, 100)), None);
+    }
+
+    #[test]
+    fn a_patch_with_no_hunk_gives_nothing() {
+        let binary = "diff --git a/b.bin b/b.bin\nBinary files a/b.bin and b/b.bin differ\n";
+        assert_eq!(lines_patch(binary, new_lines(1, 1)), None);
+        assert_eq!(lines_patch("", new_lines(1, 1)), None);
+    }
+
+    #[test]
+    fn a_zero_count_side_keeps_the_line_before_as_its_start() {
+        let added = "--- a/a.txt\n+++ b/a.txt\n@@ -3,0 +4,2 @@\n+x\n+y\n";
+        let cut = lines_patch(added, new_lines(5, 5)).unwrap();
+        assert_eq!(body_of(&cut), "@@ -4,1 +4,2 @@\n x\n+y\n");
+
+        let removed = "--- a/a.txt\n+++ b/a.txt\n@@ -5,2 +4,0 @@\n-five\n-six\n";
+        let cut = lines_patch(removed, old_lines(6, 6)).unwrap();
+        assert_eq!(body_of(&cut), "@@ -5,1 +4,0 @@\n-six\n");
+    }
+
+    #[test]
+    fn the_text_after_the_header_stays() {
+        let patch = "--- a/a.txt\n+++ b/a.txt\n@@ -2,3 +2,3 @@ fn main()\n two\n-three\n+THREE\n four\n";
+        let cut = lines_patch(patch, old_lines(3, 3)).unwrap();
+
+        assert_eq!(body_of(&cut), "@@ -2,4 +2,3 @@ fn main()\n two\n-three\n THREE\n four\n");
+    }
+
+    #[test]
+    fn the_mode_lines_of_the_file_are_dropped() {
+        let patch = "\
+diff --git a/a.sh b/a.sh
+old mode 100644
+new mode 100755
+index 1111111..2222222
+--- a/a.sh
++++ b/a.sh
+@@ -1 +1 @@
+-old
++new
+";
+        let cut = lines_patch(patch, new_lines(1, 1)).unwrap();
+
+        assert!(!cut.contains("mode"), "{cut}");
+    }
+
+    #[test]
+    fn a_no_newline_marker_goes_with_its_dropped_line() {
+        let patch = "\
+--- a/a.txt
++++ b/a.txt
+@@ -1,2 +1,3 @@
+ a
+-b
+\\ No newline at end of file
++B
++c
+";
+        let cut = lines_patch(patch, new_lines(3, 3)).unwrap();
+
+        assert_eq!(body_of(&cut), "@@ -1,2 +1,3 @@\n a\n B\n+c\n");
+    }
+
+    #[test]
+    fn a_no_newline_marker_stays_with_a_kept_line() {
+        let patch = "\
+--- a/a.txt
++++ b/a.txt
+@@ -1,2 +1,2 @@
+ a
+-b
+\\ No newline at end of file
++B
+";
+        let cut = lines_patch(patch, span(PatchSide::Old, 2, PatchSide::New, 2)).unwrap();
+
+        assert_eq!(body_of(&cut), "@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+B\n");
+    }
+
+    #[test]
+    fn a_no_newline_marker_is_dropped_when_a_line_stays_after_a_kept_removed_line() {
+        let patch = "\
+--- a/a.txt
++++ b/a.txt
+@@ -1,2 +1,2 @@
+ a
+-last
+\\ No newline at end of file
++LAST
+\\ No newline at end of file
+";
+        let cut = lines_patch(patch, old_lines(2, 2)).unwrap();
+
+        assert_eq!(body_of(&cut), "@@ -1,3 +1,2 @@\n a\n-last\n LAST\n\\ No newline at end of file\n");
+    }
+
+    #[test]
+    fn carriage_returns_stay_in_the_kept_lines() {
+        let patch = "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n one\r\n-two\r\n+TWO\r\n";
+        let cut = lines_patch(patch, span(PatchSide::Old, 2, PatchSide::New, 2)).unwrap();
+
+        assert_eq!(body_of(&cut), "@@ -1,2 +1,2 @@\n one\r\n-two\r\n+TWO\r\n");
+    }
+
     fn discard_nth(location: &RepoLocation, patch: &str, index: usize) -> Result<(), CommandError> {
-        discard_hunk(location, &hunk_patch(patch, index).unwrap())
+        discard_patch(location, &hunk_patch(patch, index).unwrap())
     }
 
     fn numbered(count: usize) -> String {
@@ -364,6 +748,137 @@ index 1111111..0000000
         assert_eq!(read(&repo, "a.txt"), before);
     }
 
+
+    fn discard_lines(location: &RepoLocation, patch: &str, span: LineSpan) -> Result<(), CommandError> {
+        discard_patch(location, &lines_patch(patch, span).unwrap())
+    }
+
+    #[test]
+    fn discarding_one_added_line_keeps_the_other_added_lines() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", &numbered(10));
+        repo.commit("first");
+        repo.write("a.txt", &numbered(10).replace("line5\n", "line5\nx\ny\nz\n"));
+        let patch = patch_of(&repo, "a.txt");
+
+        discard_lines(&repo.location, &patch, new_lines(7, 7)).unwrap();
+
+        let text = read_text(&repo, "a.txt");
+        assert_eq!(text, numbered(10).replace("line5\n", "line5\nx\nz\n"));
+    }
+
+    #[test]
+    fn discarding_one_removed_line_brings_back_only_that_line() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", &numbered(10));
+        repo.commit("first");
+        repo.write("a.txt", &numbered(10).replace("line4\nline5\n", ""));
+        let patch = patch_of(&repo, "a.txt");
+
+        discard_lines(&repo.location, &patch, old_lines(5, 5)).unwrap();
+
+        let text = read_text(&repo, "a.txt");
+        assert_eq!(text, numbered(10).replace("line4\n", ""));
+    }
+
+    #[test]
+    fn a_span_across_two_hunks_reverses_the_lines_of_both() {
+        let repo = TempRepo::new();
+        let patch = two_changes(&repo, "a.txt");
+        assert_eq!(split(&patch).1.len(), 2);
+
+        discard_lines(&repo.location, &patch, span(PatchSide::Old, 3, PatchSide::New, 25)).unwrap();
+
+        assert_eq!(read_text(&repo, "a.txt"), numbered(30));
+        assert_eq!(patch_of(&repo, "a.txt"), "");
+    }
+
+    #[test]
+    fn a_span_across_two_hunks_on_one_side_keeps_the_removed_lines_out() {
+        let repo = TempRepo::new();
+        let patch = two_changes(&repo, "a.txt");
+
+        discard_lines(&repo.location, &patch, new_lines(3, 25)).unwrap();
+
+        let text = read_text(&repo, "a.txt");
+        assert_eq!(text, numbered(30).replace("line3\n", "").replace("line25\n", ""));
+    }
+
+    #[test]
+    fn the_staged_part_stays_when_unstaged_lines_are_discarded() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", &numbered(30));
+        repo.commit("first");
+        repo.write("a.txt", &numbered(30).replace("line3\n", "THREE\n"));
+        repo.git(&["add", "a.txt"]);
+        let both = numbered(30).replace("line3\n", "THREE\n").replace("line25\n", "line25\nx\ny\n");
+        repo.write("a.txt", &both);
+        let patch = patch_of(&repo, "a.txt");
+
+        discard_lines(&repo.location, &patch, new_lines(26, 26)).unwrap();
+
+        let text = read_text(&repo, "a.txt");
+        assert_eq!(text, numbered(30).replace("line3\n", "THREE\n").replace("line25\n", "line25\ny\n"));
+        assert_eq!(repo.status().groups().staged.len(), 1);
+    }
+
+    #[test]
+    fn lines_of_a_file_with_windows_line_endings_keep_their_endings() {
+        let repo = TempRepo::new();
+        let original = numbered(10).replace('\n', "\r\n");
+        repo.write("a.txt", &original);
+        repo.commit("first");
+        repo.write("a.txt", &original.replace("line5\r\n", "line5\r\nx\r\ny\r\n"));
+        let patch = patch_of(&repo, "a.txt");
+
+        discard_lines(&repo.location, &patch, new_lines(7, 7)).unwrap();
+
+        let expected = original.replace("line5\r\n", "line5\r\nx\r\n");
+        assert_eq!(String::from_utf8(read(&repo, "a.txt")).unwrap(), expected);
+    }
+
+    #[test]
+    fn bringing_back_a_last_line_without_a_newline_keeps_the_lines_apart() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", "a\nlast");
+        repo.commit("first");
+        repo.write("a.txt", "a\nLAST");
+        let patch = patch_of(&repo, "a.txt");
+
+        discard_lines(&repo.location, &patch, old_lines(2, 2)).unwrap();
+
+        assert_eq!(read_text(&repo, "a.txt"), "a\nlast\nLAST");
+    }
+
+    #[test]
+    fn lines_of_a_file_that_changed_after_the_patch_give_a_git_error_and_no_change() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", &numbered(10));
+        repo.commit("first");
+        repo.write("a.txt", &numbered(10).replace("line5\n", "line5\nx\ny\n"));
+        let patch = patch_of(&repo, "a.txt");
+        repo.write("a.txt", &numbered(10).replace("line5\n", "line5\nOTHER\ny\n"));
+        let before = read(&repo, "a.txt");
+
+        let error = discard_lines(&repo.location, &patch, new_lines(7, 7)).unwrap_err();
+
+        assert!(matches!(error, CommandError::Failed(_)), "{error:?}");
+        assert_eq!(read(&repo, "a.txt"), before);
+    }
+
+    #[test]
+    fn lines_of_a_path_with_spaces_and_non_ascii_characters_work() {
+        let repo = TempRepo::new();
+        repo.write("新 資料夾/檔 案.txt", &numbered(10));
+        repo.commit("first");
+        repo.write("新 資料夾/檔 案.txt", &numbered(10).replace("line5\n", "line5\nx\ny\n"));
+        let patch = patch_of(&repo, "新 資料夾/檔 案.txt");
+
+        discard_lines(&repo.location, &patch, new_lines(7, 7)).unwrap();
+
+        let text = read_text(&repo, "新 資料夾/檔 案.txt");
+        assert_eq!(text, numbered(10).replace("line5\n", "line5\nx\n"));
+    }
 
     #[test]
     fn discards_a_hunk_in_a_wsl_repository() {
