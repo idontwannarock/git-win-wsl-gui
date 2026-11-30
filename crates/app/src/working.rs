@@ -3,7 +3,7 @@ use crate::repo_view::RepoView;
 use crate::keyboard::{ListNav, Step, list_region, stepped};
 use gitcore::diff::worktree_file_patch;
 use gitcore::exec::CommandError;
-use gitcore::hunk::{PatchSide, discard_hunk, hunk_at, hunk_patch};
+use gitcore::hunk::{LineSpan, PatchSide, discard_patch, hunk_at, hunk_patch, lines_patch};
 use gitcore::index::{amend, commit, discard, discard_all, last_message, stage, stage_all, unstage};
 use gitcore::runner::RepoLocation;
 use gitcore::status::{
@@ -18,7 +18,7 @@ use gpui_component::ActiveTheme;
 use gpui_component::Disableable;
 use gpui_component::Selectable;
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::diff::{Diff, DiffFile, DiffLinePosition, DiffSide, DiffState};
+use gpui_component::diff::{Diff, DiffFile, DiffLinePosition, DiffLineRange, DiffSide, DiffState};
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::label::Label;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
@@ -37,6 +37,13 @@ pub enum Side {
 pub enum Mode {
     History,
     Changes,
+}
+
+fn patch_side(side: DiffSide) -> PatchSide {
+    match side {
+        DiffSide::Original => PatchSide::Old,
+        DiffSide::Modified => PatchSide::New,
+    }
 }
 
 #[derive(Default)]
@@ -72,6 +79,7 @@ enum DiscardTarget {
     File(String),
     All,
     Hunk { path: String, patch: String },
+    Lines { path: String, patch: String },
 }
 
 
@@ -92,6 +100,12 @@ impl DiscardPrompt {
     fn ask_hunk(&mut self, file: &WorkingFile, patch: &str) {
         if file.can_restore() {
             self.0 = Some(DiscardTarget::Hunk { path: file.path.clone(), patch: patch.to_owned() });
+        }
+    }
+
+    fn ask_lines(&mut self, file: &WorkingFile, patch: &str) {
+        if file.can_restore() {
+            self.0 = Some(DiscardTarget::Lines { path: file.path.clone(), patch: patch.to_owned() });
         }
     }
 
@@ -118,7 +132,7 @@ impl DiscardPrompt {
             Some(DiscardTarget::File(path)) => {
                 unstaged.iter().any(|file| file.path == *path && file.can_discard())
             }
-            Some(DiscardTarget::Hunk { path, .. }) => {
+            Some(DiscardTarget::Hunk { path, .. } | DiscardTarget::Lines { path, .. }) => {
                 unstaged.iter().any(|file| file.path == *path && file.can_restore())
             }
             Some(DiscardTarget::All) => restorable(unstaged) > 0,
@@ -236,13 +250,23 @@ impl Working {
     fn hovered_hunk(&self) -> Option<(WorkingFile, String)> {
         let file = self.selected_unstaged().filter(|file| file.can_restore())?;
         let position = self.hovered.line().filter(|position| position.path() == file.path.as_str())?;
-        let side = match position.side() {
-            DiffSide::Original => PatchSide::Old,
-            DiffSide::Modified => PatchSide::New,
-        };
-        let index = hunk_at(&self.patch_text, side, position.line())?;
+        let index = hunk_at(&self.patch_text, patch_side(position.side()), position.line())?;
         let patch = hunk_patch(&self.patch_text, index)?;
         Some((file.clone(), patch))
+    }
+
+    fn selected_change_lines(&self, range: &DiffLineRange) -> Option<(WorkingFile, String)> {
+        let file = self.selected_unstaged().filter(|file| file.can_restore())?;
+        if range.path() != file.path.as_str() {
+            return None;
+        }
+        let span = LineSpan {
+            start_side: patch_side(range.side()),
+            start: range.start(),
+            end_side: patch_side(range.end_side()),
+            end: range.end(),
+        };
+        Some((file.clone(), lines_patch(&self.patch_text, span)?))
     }
 
     fn can_discard_selected(&self) -> bool {
@@ -461,8 +485,8 @@ impl RepoView {
                     self.run_index_action(move |location| discard(location, &file), cx);
                 }
             }
-            Some(DiscardTarget::Hunk { patch, .. }) => {
-                self.run_index_action(move |location| discard_hunk(location, &patch), cx);
+            Some(DiscardTarget::Hunk { patch, .. } | DiscardTarget::Lines { patch, .. }) => {
+                self.run_index_action(move |location| discard_patch(location, &patch), cx);
             }
             Some(DiscardTarget::All) => {
                 let files = files.to_vec();
@@ -489,11 +513,31 @@ impl RepoView {
         working.hovered_hunk()
     }
 
+    pub fn selected_lines_under_pointer(&self, cx: &App) -> Option<(WorkingFile, String)> {
+        let working = &self.graph()?.working;
+        if working.busy() {
+            return None;
+        }
+        let Some(Load::Ready(state)) = &working.patch else {
+            return None;
+        };
+        let range = state.read(cx).selected_lines()?;
+        working.selected_change_lines(&range)
+    }
+
     pub fn ask_discard_hunk(&mut self, file: WorkingFile, patch: String, cx: &mut Context<Self>) {
         let Some(graph) = self.graph_mut() else {
             return;
         };
         graph.working.discard.ask_hunk(&file, &patch);
+        cx.notify();
+    }
+
+    pub fn ask_discard_lines(&mut self, file: WorkingFile, patch: String, cx: &mut Context<Self>) {
+        let Some(graph) = self.graph_mut() else {
+            return;
+        };
+        graph.working.discard.ask_lines(&file, &patch);
         cx.notify();
     }
 
@@ -740,6 +784,10 @@ fn discard_question(target: &DiscardTarget, unstaged: &[WorkingFile]) -> String 
             let (name, _) = name_and_folder(path, None);
             format!("Discard this hunk of {name}?")
         }
+        DiscardTarget::Lines { path, .. } => {
+            let (name, _) = name_and_folder(path, None);
+            format!("Discard the selected lines of {name}?")
+        }
         DiscardTarget::All => {
             let count = restorable(unstaged);
             let noun = if count == 1 { "file" } else { "files" };
@@ -764,18 +812,29 @@ fn discard_all_menu(
     }
 }
 
-fn discard_hunk_menu(
+fn discard_diff_menu(
     view: Entity<RepoView>,
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
     move |menu, _, cx| {
-        let pick = view.read(cx).hunk_under_pointer();
-        let view = view.clone();
+        let hunk = view.read(cx).hunk_under_pointer();
+        let lines = view.read(cx).selected_lines_under_pointer(cx);
+        let hunk_view = view.clone();
+        let lines_view = view.clone();
         menu.item(
             PopupMenuItem::new("Discard this hunk")
-                .disabled(pick.is_none())
+                .disabled(hunk.is_none())
                 .on_click(move |_, _, cx| {
-                    if let Some((file, patch)) = pick.clone() {
-                        view.update(cx, |this, cx| this.ask_discard_hunk(file, patch, cx));
+                    if let Some((file, patch)) = hunk.clone() {
+                        hunk_view.update(cx, |this, cx| this.ask_discard_hunk(file, patch, cx));
+                    }
+                }),
+        )
+        .item(
+            PopupMenuItem::new("Discard selected lines")
+                .disabled(lines.is_none())
+                .on_click(move |_, _, cx| {
+                    if let Some((file, patch)) = lines.clone() {
+                        lines_view.update(cx, |this, cx| this.ask_discard_lines(file, patch, cx));
                     }
                 }),
         )
@@ -866,7 +925,7 @@ pub fn changes_view(working: &Working, cx: &mut Context<RepoView>) -> AnyElement
                     let position = position.cloned();
                     hovering.update(cx, |this, _| this.set_hovered_line(position));
                 }))
-                .context_menu(discard_hunk_menu(view))
+                .context_menu(discard_diff_menu(view))
                 .into_any_element()
         }
     };
@@ -1244,6 +1303,48 @@ mod tests {
     #[test]
     fn the_hunk_question_names_the_file() {
         assert_eq!(discard_question(&hunk_target(), &[]), "Discard this hunk of a.txt?");
+    }
+
+    fn lines_target() -> DiscardTarget {
+        DiscardTarget::Lines {
+            path: "a.txt".to_owned(),
+            patch: "patch".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_lines_discard_is_asked_only_for_a_tracked_unstaged_file_that_changed() {
+        let mut prompt = DiscardPrompt::default();
+
+        let staged = file("a.txt", FileState::Changed(ChangeKind::Modified), WorktreeDiff::Staged);
+        prompt.ask_lines(&staged, "patch");
+        assert_eq!(prompt.target(), None);
+
+        prompt.ask_lines(&untracked(), "patch");
+        assert_eq!(prompt.target(), None);
+
+        prompt.ask_lines(&modified(), "patch");
+        assert_eq!(prompt.target(), Some(&lines_target()));
+
+        prompt.cancel();
+        assert_eq!(prompt.target(), None);
+    }
+
+    #[test]
+    fn a_lines_question_ends_when_its_file_can_no_longer_be_restored() {
+        let mut prompt = DiscardPrompt::default();
+        prompt.ask_lines(&modified(), "patch");
+
+        prompt.keep_if_discardable(&[modified()]);
+        assert_eq!(prompt.target(), Some(&lines_target()));
+
+        prompt.keep_if_discardable(&[untracked()]);
+        assert_eq!(prompt.target(), None);
+    }
+
+    #[test]
+    fn the_lines_question_names_the_file() {
+        assert_eq!(discard_question(&lines_target(), &[]), "Discard the selected lines of a.txt?");
     }
 
     #[test]
