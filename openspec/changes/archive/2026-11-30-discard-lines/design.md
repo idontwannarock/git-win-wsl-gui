@@ -43,7 +43,7 @@ A line `\ No newline at end of file` stays with the line before it. If that line
 The menu builder runs at open time. It reads `DiffState::selected_lines()`, builds the patch, and enables the item when `lines_patch` returns a patch. The right-click must not clear the selection; this is checked by hand (task 4.2). The patch is computed again in the click handler for the same reason as `Discard this hunk`: the state of the diff may change between the open and the click.
 
 ### D7. One more `DiscardTarget`, the same confirm path
-`DiscardTarget::Lines { path, patch }` has the question "Discard the selected lines of `<name>`?". It ends when the file can no longer be discarded, like `Hunk`. `confirm_discard` runs `discard_patch` for `Hunk` and for `Lines`.
+`DiscardTarget::Patch { part, path, patch }` replaces `Hunk`; `part` is `Hunk` or `Lines` and only picks the question ("Discard this hunk of `<name>`?" or "Discard the selected lines of `<name>`?"). One variant, one `ask_patch`, one `ask_discard_patch`, one branch in `keep_if_discardable` and in `confirm_discard` (principle: model-the-domain; review found two copies of one channel). `confirm_discard` runs `discard_patch`.
 
 ## Risks / Trade-offs
 

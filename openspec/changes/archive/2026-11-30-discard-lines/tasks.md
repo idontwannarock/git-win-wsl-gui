@@ -18,5 +18,6 @@
 
 ## 5. Slice: documents and final checks (blocked by 4)
 
+- [x] 4.3 Review fixes: a kept removed line loses its `\ No newline` marker when an unselected added line follows (design D5; a real-git test showed `lastLAST` before the fix); `DiscardTarget::Hunk` and `Lines` became `Patch { part, .. }` (D7); `cut_hunk` split out of `lines_patch`; `selected_lines_under_pointer` became `selected_lines_patch`. Declined: folding the marker into `BodyLine` (the marker rule is now two lines in `cut_hunk`, and a second line kind would cost more than it saves).
 - [x] 5.1 `README.md` Changes note. `openspec/follow-ups.md`: 8.31 keeps only the bulk removal of untracked files.
 - [x] 5.2 Run `cargo test`, `cargo clippy -- -D warnings`, `cargo build --release`, and the tests with an empty `GIT_CONFIG_GLOBAL`. Result: 106 app tests and 274 gitcore tests passed (empty `GIT_CONFIG_GLOBAL`; the hunk tests also passed with `GIT_CONFIG_NOSYSTEM=1`), clippy was clean, the release build passed, `openspec validate` passed.

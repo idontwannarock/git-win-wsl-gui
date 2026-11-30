@@ -149,71 +149,89 @@ fn heading<'a>(hunk: &Hunk<'a>) -> &'a str {
     rest.find(" @@").map_or("\n", |end| &rest[end + 3..])
 }
 
+struct CutHunk {
+    body: String,
+    old_count: usize,
+    new_count: usize,
+    changed: bool,
+}
+
+fn cut_hunk(lines: &[BodyLine], picks: &[bool]) -> CutHunk {
+    let mut cut = CutHunk { body: String::new(), old_count: 0, new_count: 0, changed: false };
+    let mut kept_previous = true;
+    for (index, (line, &picked)) in lines.iter().zip(picks).enumerate() {
+        match line.kind() {
+            '\\' => {
+                let after_removed = index > 0 && lines[index - 1].kind() == '-';
+                let line_stays_after = lines[index + 1..]
+                    .iter()
+                    .zip(&picks[index + 1..])
+                    .any(|(later, &later_picked)| later.kind() == '+' && !later_picked);
+                if kept_previous && !(after_removed && line_stays_after) {
+                    cut.body.push_str(line.text);
+                }
+                continue;
+            }
+            '-' if !picked => {
+                kept_previous = false;
+                continue;
+            }
+            '-' => {
+                cut.body.push_str(line.text);
+                cut.old_count += 1;
+                cut.changed = true;
+            }
+            '+' if picked => {
+                cut.body.push_str(line.text);
+                cut.new_count += 1;
+                cut.changed = true;
+            }
+            '+' => {
+                cut.body.push(' ');
+                cut.body.push_str(&line.text[1..]);
+                cut.old_count += 1;
+                cut.new_count += 1;
+            }
+            _ => {
+                cut.body.push_str(line.text);
+                cut.old_count += 1;
+                cut.new_count += 1;
+            }
+        }
+        kept_previous = true;
+    }
+    cut
+}
+
 pub fn lines_patch(patch: &str, span: LineSpan) -> Option<String> {
     let (header, hunks) = split(patch);
     let bodies: Vec<Vec<BodyLine>> = hunks.iter().map(body_lines).collect();
     let flat: Vec<&BodyLine> = bodies.iter().flatten().collect();
     let selected = selected_lines(&flat, span)?;
-    let mut cut = without_mode_lines(header);
+    let mut patch_text = without_mode_lines(header);
     let mut emitted = false;
     let mut offset = 0;
     let mut shift: isize = 0;
     for (hunk, lines) in hunks.iter().zip(&bodies) {
-        let picks = &selected[offset..offset + lines.len()];
+        let cut = cut_hunk(lines, &selected[offset..offset + lines.len()]);
         offset += lines.len();
-        let (mut body, mut old_count, mut new_count) = (String::new(), 0, 0);
-        let (mut changed, mut kept_previous) = (false, true);
-        for (line, &picked) in lines.iter().zip(picks) {
-            match line.kind() {
-                '\\' => {
-                    if kept_previous {
-                        body.push_str(line.text);
-                    }
-                    continue;
-                }
-                '-' if !picked => {
-                    kept_previous = false;
-                    continue;
-                }
-                '-' => {
-                    body.push_str(line.text);
-                    old_count += 1;
-                    changed = true;
-                }
-                '+' if picked => {
-                    body.push_str(line.text);
-                    new_count += 1;
-                    changed = true;
-                }
-                '+' => {
-                    body.push(' ');
-                    body.push_str(&line.text[1..]);
-                    old_count += 1;
-                    new_count += 1;
-                }
-                _ => {
-                    body.push_str(line.text);
-                    old_count += 1;
-                    new_count += 1;
-                }
-            }
-            kept_previous = true;
-        }
         let new_offset = if hunk.new.is_empty() { hunk.new.start } else { hunk.new.start - 1 };
         let old_offset = new_offset.saturating_add_signed(shift);
-        let old_start = if old_count == 0 { old_offset } else { old_offset + 1 };
-        shift += old_count as isize - new_count as isize;
-        if changed {
+        let old_start = if cut.old_count == 0 { old_offset } else { old_offset + 1 };
+        shift += cut.old_count as isize - cut.new_count as isize;
+        if cut.changed {
             emitted = true;
-            cut.push_str(&format!(
-                "@@ -{old_start},{old_count} +{},{new_count} @@{}",
+            patch_text.push_str(&format!(
+                "@@ -{old_start},{} +{},{} @@{}",
+                cut.old_count,
                 hunk.new.start,
+                cut.new_count,
                 heading(hunk)
             ));
-            cut.push_str(&body);
+            patch_text.push_str(&cut.body);
         }
     }
-    emitted.then_some(cut)
+    emitted.then_some(patch_text)
 }
 
 pub fn discard_patch(location: &RepoLocation, patch: &str) -> Result<(), CommandError> {
@@ -574,6 +592,23 @@ index 1111111..2222222
     }
 
     #[test]
+    fn a_no_newline_marker_is_dropped_when_a_line_stays_after_a_kept_removed_line() {
+        let patch = "\
+--- a/a.txt
++++ b/a.txt
+@@ -1,2 +1,2 @@
+ a
+-last
+\\ No newline at end of file
++LAST
+\\ No newline at end of file
+";
+        let cut = lines_patch(patch, old_lines(2, 2)).unwrap();
+
+        assert_eq!(body_of(&cut), "@@ -1,3 +1,2 @@\n a\n-last\n LAST\n\\ No newline at end of file\n");
+    }
+
+    #[test]
     fn carriage_returns_stay_in_the_kept_lines() {
         let patch = "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n one\r\n-two\r\n+TWO\r\n";
         let cut = lines_patch(patch, span(PatchSide::Old, 2, PatchSide::New, 2)).unwrap();
@@ -800,6 +835,19 @@ index 1111111..2222222
 
         let expected = original.replace("line5\r\n", "line5\r\nx\r\n");
         assert_eq!(String::from_utf8(read(&repo, "a.txt")).unwrap(), expected);
+    }
+
+    #[test]
+    fn bringing_back_a_last_line_without_a_newline_keeps_the_lines_apart() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", "a\nlast");
+        repo.commit("first");
+        repo.write("a.txt", "a\nLAST");
+        let patch = patch_of(&repo, "a.txt");
+
+        discard_lines(&repo.location, &patch, old_lines(2, 2)).unwrap();
+
+        assert_eq!(read_text(&repo, "a.txt"), "a\nlast\nLAST");
     }
 
     #[test]
