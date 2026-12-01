@@ -50,6 +50,20 @@ pub fn push(location: &RepoLocation) -> Result<(), CommandError> {
     }
 }
 
+pub fn delete_remote_branch(location: &RepoLocation, remote_branch: &str) -> Result<(), CommandError> {
+    let listed = location.run_checked(&["remote"])?;
+    let listed = String::from_utf8_lossy(&listed);
+    let (remote, branch) = listed
+        .lines()
+        .filter_map(|remote| {
+            let branch = remote_branch.strip_prefix(remote)?.strip_prefix('/')?;
+            Some((remote, branch))
+        })
+        .max_by_key(|(remote, _)| remote.len())
+        .ok_or_else(|| CommandError::Failed(format!("no remote matches {remote_branch}")))?;
+    run_network(location, &["push", remote, "--delete", &format!("refs/heads/{branch}")])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,5 +318,127 @@ mod tests {
         repo.write("a.txt", "one");
         repo.commit("one");
         assert!(failed_with_text(push(&repo.location)));
+    }
+
+    fn remote_has_branch(pair: &Pair, name: &str) -> bool {
+        let bare = RepoLocation::parse(&pair.bare_path).unwrap();
+        let full = format!("refs/heads/{name}");
+        bare.run(&["rev-parse", "--verify", "--quiet", &full]).unwrap().success()
+    }
+
+    #[test]
+    fn delete_remote_branch_removes_it_from_the_remote_and_from_the_list() {
+        let pair = pair();
+        pair.mine.git(&["push", "-q", "origin", "main:topic"]);
+        assert!(remote_has_branch(&pair, "topic"));
+        assert!(remote_branches(&pair.mine).contains("origin/topic"));
+
+        delete_remote_branch(&pair.mine.location, "origin/topic").unwrap();
+
+        assert!(!remote_has_branch(&pair, "topic"));
+        assert!(!remote_branches(&pair.mine).contains("origin/topic"));
+        assert!(remote_has_branch(&pair, "main"));
+    }
+
+    #[test]
+    fn delete_remote_branch_keeps_the_slash_of_the_branch_name() {
+        let pair = pair();
+        pair.mine.git(&["push", "-q", "origin", "main:feature/x"]);
+
+        delete_remote_branch(&pair.mine.location, "origin/feature/x").unwrap();
+
+        assert!(!remote_has_branch(&pair, "feature/x"));
+    }
+
+    #[test]
+    fn delete_remote_branch_works_for_a_name_that_looks_like_an_option() {
+        let pair = pair();
+        let bare = RepoLocation::parse(&pair.bare_path).unwrap();
+        bare.run_checked(&["update-ref", "refs/heads/-x", "refs/heads/main"]).unwrap();
+        fetch(&pair.mine.location).unwrap();
+        assert!(remote_branches(&pair.mine).contains("origin/-x"));
+
+        delete_remote_branch(&pair.mine.location, "origin/-x").unwrap();
+
+        assert!(!remote_has_branch(&pair, "-x"));
+        assert!(remote_has_branch(&pair, "main"));
+    }
+
+    #[test]
+    fn delete_remote_branch_does_not_touch_a_tag_with_the_same_name() {
+        let pair = pair();
+        pair.mine.git(&["push", "-q", "origin", "main:topic"]);
+        pair.mine.git(&["tag", "topic"]);
+        pair.mine.git(&["push", "-q", "origin", "refs/tags/topic"]);
+
+        delete_remote_branch(&pair.mine.location, "origin/topic").unwrap();
+
+        assert!(!remote_has_branch(&pair, "topic"));
+        let bare = RepoLocation::parse(&pair.bare_path).unwrap();
+        assert!(bare.run(&["rev-parse", "--verify", "--quiet", "refs/tags/topic"]).unwrap().success());
+    }
+
+    #[test]
+    fn delete_remote_branch_finds_a_remote_whose_name_has_a_slash() {
+        let pair = pair();
+        pair.mine.git(&["remote", "add", "my/remote", &pair.bare_path]);
+        pair.mine.git(&["push", "-q", "my/remote", "main:topic"]);
+        assert!(remote_branches(&pair.mine).contains("my/remote/topic"));
+
+        delete_remote_branch(&pair.mine.location, "my/remote/topic").unwrap();
+
+        assert!(!remote_has_branch(&pair, "topic"));
+    }
+
+    #[test]
+    fn delete_remote_branch_of_a_branch_that_is_gone_clears_the_stale_entry() {
+        let pair = pair();
+        pair.mine.git(&["push", "-q", "origin", "main:topic"]);
+        let bare = RepoLocation::parse(&pair.bare_path).unwrap();
+        bare.run_checked(&["branch", "-D", "topic"]).unwrap();
+        assert!(remote_branches(&pair.mine).contains("origin/topic"));
+
+        delete_remote_branch(&pair.mine.location, "origin/topic").unwrap();
+
+        assert!(!remote_branches(&pair.mine).contains("origin/topic"));
+        assert!(remote_has_branch(&pair, "main"));
+    }
+
+    #[test]
+    fn delete_remote_branch_of_a_gone_branch_leaves_a_tag_with_the_same_name() {
+        let pair = pair();
+        pair.mine.git(&["push", "-q", "origin", "main:topic"]);
+        pair.mine.git(&["tag", "topic"]);
+        pair.mine.git(&["push", "-q", "origin", "refs/tags/topic"]);
+        let bare = RepoLocation::parse(&pair.bare_path).unwrap();
+        bare.run_checked(&["branch", "-D", "topic"]).unwrap();
+
+        delete_remote_branch(&pair.mine.location, "origin/topic").unwrap();
+
+        assert!(bare.run(&["rev-parse", "--verify", "--quiet", "refs/tags/topic"]).unwrap().success());
+    }
+
+    #[test]
+    fn delete_remote_branch_on_a_remote_that_cannot_be_reached_reports_the_git_error() {
+        let pair = pair();
+        pair.mine.git(&["push", "-q", "origin", "main:topic"]);
+        let missing = pair.mine.dir.path().join("nowhere");
+        pair.mine.git(&["remote", "set-url", "origin", missing.to_str().unwrap()]);
+
+        let result = delete_remote_branch(&pair.mine.location, "origin/topic");
+
+        assert!(failed_with_text(result));
+        assert!(remote_branches(&pair.mine).contains("origin/topic"));
+    }
+
+    #[test]
+    fn delete_remote_branch_with_no_matching_remote_runs_no_push() {
+        let pair = pair();
+        pair.mine.git(&["push", "-q", "origin", "main:topic"]);
+
+        let result = delete_remote_branch(&pair.mine.location, "nowhere/topic");
+
+        assert!(matches!(&result, Err(CommandError::Failed(text)) if text.contains("nowhere/topic")));
+        assert!(remote_has_branch(&pair, "topic"));
     }
 }

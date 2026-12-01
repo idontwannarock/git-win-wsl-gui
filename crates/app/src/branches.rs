@@ -1,11 +1,15 @@
 use crate::graph::GraphState;
 use crate::repo_view::RepoView;
 use crate::keyboard::{Step, list_region, stepped};
-use gitcore::branch::{DeleteMode, StartPoint, checkout_local, checkout_remote, create, delete};
+use gitcore::branch::{
+    DeleteMode, StartPoint, checkout_local, checkout_remote, create, delete, remote_counterpart,
+};
 use gitcore::log::Oid;
 use gitcore::refs::{RefKind, RefLabel};
+use gitcore::remote::delete_remote_branch;
 use gpui::{
-    AnyElement, AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
+    AnyElement, AppContext, ClickEvent, Context, Entity, Hsla, InteractiveElement, IntoElement,
+    KeyDownEvent,
     ParentElement, ScrollStrategy, StatefulInteractiveElement, Styled, Subscription, Window, div,
     prelude::FluentBuilder, px, uniform_list,
 };
@@ -29,9 +33,15 @@ pub enum Entry {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct DeletePrompt {
+struct AlsoRemote {
     name: String,
-    mode: DeleteMode,
+    ticked: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DeletePrompt {
+    Local { name: String, mode: DeleteMode, remote: Option<AlsoRemote> },
+    Remote { name: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,16 +80,32 @@ impl BranchPanel {
 
     fn can_delete(&self) -> bool {
         self.selected_branch()
-            .is_some_and(|label| label.kind == RefKind::Branch && !label.is_head)
+            .is_some_and(|label| label.kind == RefKind::RemoteBranch || !label.is_head)
     }
 
     fn ask_delete(&mut self) {
-        if self.can_delete() {
-            self.confirming_delete = self.selected.as_ref().map(|(_, name)| DeletePrompt {
-                name: name.clone(),
-                mode: DeleteMode::IfMerged,
-            });
+        if !self.can_delete() {
+            return;
         }
+        let Some(label) = self.selected_branch() else {
+            return;
+        };
+        let prompt = match label.kind {
+            RefKind::RemoteBranch => DeletePrompt::Remote { name: label.name.clone() },
+            _ => {
+                let remote = remote_counterpart(
+                    &label.name,
+                    label.upstream.as_deref(),
+                    &remote_branch_names(&self.entries),
+                );
+                DeletePrompt::Local {
+                    name: label.name.clone(),
+                    mode: DeleteMode::IfMerged,
+                    remote: remote.map(|name| AlsoRemote { name, ticked: false }),
+                }
+            }
+        };
+        self.confirming_delete = Some(prompt);
     }
 
     fn ask_again(&mut self, name: &str) {
@@ -88,9 +114,15 @@ impl BranchPanel {
         }
     }
 
+    fn toggle_remote(&mut self) {
+        if let Some(DeletePrompt::Local { remote: Some(remote), .. }) = self.confirming_delete.as_mut() {
+            remote.ticked = !remote.ticked;
+        }
+    }
+
     fn toggle_force(&mut self) {
-        if let Some(prompt) = self.confirming_delete.as_mut() {
-            prompt.mode = match prompt.mode {
+        if let Some(DeletePrompt::Local { mode, .. }) = self.confirming_delete.as_mut() {
+            *mode = match *mode {
                 DeleteMode::IfMerged => DeleteMode::Force,
                 DeleteMode::Force => DeleteMode::IfMerged,
             };
@@ -132,6 +164,12 @@ impl BranchPanel {
         if !self.can_delete() {
             self.confirming_delete = None;
         }
+        let names = remote_branch_names(&self.entries);
+        if let Some(DeletePrompt::Local { remote, .. }) = self.confirming_delete.as_mut()
+            && remote.as_ref().is_some_and(|also| !names.contains(&also.name.as_str()))
+        {
+            *remote = None;
+        }
     }
 
     fn selected_branch(&self) -> Option<&RefLabel> {
@@ -145,6 +183,16 @@ impl BranchPanel {
     fn can_check_out(&self) -> bool {
         self.selected_branch().is_some_and(|label| !label.is_head)
     }
+}
+
+fn remote_branch_names(entries: &[Entry]) -> Vec<&str> {
+    entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Branch(label) if label.kind == RefKind::RemoteBranch => Some(label.name.as_str()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn stepped_branch(
@@ -333,11 +381,18 @@ impl RepoView {
         }
     }
 
+    pub fn toggle_remote(&mut self, cx: &mut Context<Self>) {
+        if let Some(graph) = self.graph_mut() {
+            graph.branches.toggle_remote();
+            cx.notify();
+        }
+    }
+
     pub fn confirm_delete(&mut self, cx: &mut Context<Self>) {
         let Some(graph) = self.graph_mut() else {
             return;
         };
-        let Some(DeletePrompt { name, mode }) = graph.branches.confirming_delete().cloned() else {
+        let Some(prompt) = graph.branches.confirming_delete().cloned() else {
             return;
         };
         if graph.working.busy() {
@@ -345,6 +400,25 @@ impl RepoView {
         }
         graph.branches.cancel_delete();
         graph.branches.error = None;
+        match prompt {
+            DeletePrompt::Local { name, mode, remote } => {
+                let also = remote.filter(|remote| remote.ticked).map(|remote| remote.name);
+                self.start_local_delete(name, mode, also, cx);
+            }
+            DeletePrompt::Remote { name } => self.start_remote_delete(name, false, cx),
+        }
+    }
+
+    fn start_local_delete(
+        &mut self,
+        name: String,
+        mode: DeleteMode,
+        also_remote: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(graph) = self.graph_mut() else {
+            return;
+        };
         let location = graph.location.clone();
         let deleted = name.clone();
         let task = cx.background_executor().spawn(async move {
@@ -352,16 +426,55 @@ impl RepoView {
         });
         graph.working.action_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| this.finish_delete(&name, mode, result, cx)).ok();
+            this.update(cx, |this, cx| this.finish_delete(&name, mode, also_remote, result, cx)).ok();
         }));
         cx.notify();
     }
 
-    fn finish_delete(&mut self, name: &str, mode: DeleteMode, result: Result<(), String>, cx: &mut Context<Self>) {
+    fn finish_delete(
+        &mut self,
+        name: &str,
+        mode: DeleteMode,
+        also_remote: Option<String>,
+        result: Result<(), String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let (Ok(()), Some(remote)) = (&result, also_remote) {
+            self.start_remote_delete(remote, true, cx);
+            return;
+        }
         if let (Err(_), DeleteMode::IfMerged, Some(graph)) = (&result, mode, self.graph_mut()) {
             graph.branches.ask_again(name);
         }
         self.finish_branch_command(result, cx);
+    }
+
+    fn start_remote_delete(&mut self, remote_branch: String, local_deleted: bool, cx: &mut Context<Self>) {
+        let Some(graph) = self.graph_mut() else {
+            return;
+        };
+        let location = graph.location.clone();
+        let task = cx.background_executor().spawn(async move {
+            delete_remote_branch(&location, &remote_branch).map_err(|error| error.to_string())
+        });
+        graph.working.action_task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| this.finish_remote_delete(result, local_deleted, cx)).ok();
+        }));
+        cx.notify();
+    }
+
+    fn finish_remote_delete(&mut self, result: Result<(), String>, local_deleted: bool, cx: &mut Context<Self>) {
+        if !local_deleted {
+            self.finish_branch_command(result, cx);
+            return;
+        }
+        let failure = result.err();
+        self.finish_branch_command(Ok(()), cx);
+        if let (Some(text), Some(graph)) = (failure, self.graph_mut()) {
+            graph.branches.error = Some(text);
+            cx.notify();
+        }
     }
 
     fn finish_branch_command(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
@@ -468,7 +581,39 @@ pub fn create_branch_here(
     }
 }
 
-pub fn branches_view(graph: &GraphState, cx: &mut Context<RepoView>) -> AnyElement {
+fn delete_controls(prompt: &DeletePrompt, danger: Hsla, cx: &mut Context<RepoView>) -> Vec<AnyElement> {
+    match prompt {
+        DeletePrompt::Local { mode, remote, .. } => {
+            let mut controls = vec![
+                Checkbox::new("force-delete")
+                    .label("Force (delete even if not merged)")
+                    .checked(*mode == DeleteMode::Force)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_force(cx)))
+                    .into_any_element(),
+            ];
+            if let Some(remote) = remote {
+                controls.push(
+                    Checkbox::new("also-delete-remote")
+                        .label(format!("Also delete the remote branch {}", remote.name))
+                        .checked(remote.ticked)
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_remote(cx)))
+                        .into_any_element(),
+                );
+            }
+            controls
+        }
+        DeletePrompt::Remote { .. } => vec![
+            div()
+                .text_xs()
+                .text_color(danger)
+                .child("This removes the branch from the remote server.")
+                .into_any_element(),
+        ],
+    }
+}
+
+pub fn branches_view(
+graph: &GraphState, cx: &mut Context<RepoView>) -> AnyElement {
     let panel = &graph.branches;
     let danger = cx.theme().danger;
     let busy = graph.working.busy();
@@ -523,13 +668,11 @@ pub fn branches_view(graph: &GraphState, cx: &mut Context<RepoView>) -> AnyEleme
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(Label::new(format!("Delete {}?", prompt.name)))
-                .child(
-                    Checkbox::new("force-delete")
-                        .label("Force (delete even if not merged)")
-                        .checked(prompt.mode == DeleteMode::Force)
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_force(cx))),
-                )
+                .child(Label::new(match prompt {
+                    DeletePrompt::Local { name, .. } => format!("Delete {name}?"),
+                    DeletePrompt::Remote { name } => format!("Delete the remote branch {name}?"),
+                }))
+                .children(delete_controls(prompt, danger, cx))
                 .child(
                     div()
                         .flex()
@@ -605,6 +748,7 @@ mod tests {
             kind,
             target: Oid::parse("1111111111111111111111111111111111111111").unwrap(),
             is_head,
+            upstream: None,
         }
     }
 
@@ -683,10 +827,10 @@ mod tests {
     }
 
     #[test]
-    fn only_a_local_branch_that_is_not_current_can_be_deleted() {
+    fn a_branch_that_is_not_current_can_be_deleted_and_nothing_else() {
         assert!(panel_with_selection(RefKind::Branch, "topic").can_delete());
         assert!(!panel_with_selection(RefKind::Branch, "main").can_delete());
-        assert!(!panel_with_selection(RefKind::RemoteBranch, "origin/topic").can_delete());
+        assert!(panel_with_selection(RefKind::RemoteBranch, "origin/topic").can_delete());
         assert!(!BranchPanel::new(&HashMap::new()).can_delete());
     }
 
@@ -696,14 +840,162 @@ mod tests {
         assert_eq!(panel.confirming_delete(), None);
 
         panel.ask_delete();
-        assert_eq!(panel.confirming_delete(), Some(&prompt("topic", DeleteMode::IfMerged)));
+        assert_eq!(panel.confirming_delete(), Some(&prompt_with_origin("topic", DeleteMode::IfMerged)));
 
         panel.select(RefKind::Branch, "other".to_owned());
         assert_eq!(panel.confirming_delete(), None);
     }
 
     fn prompt(name: &str, mode: DeleteMode) -> DeletePrompt {
-        DeletePrompt { name: name.to_owned(), mode }
+        DeletePrompt::Local { name: name.to_owned(), mode, remote: None }
+    }
+
+    fn prompt_with_remote(name: &str, mode: DeleteMode, remote: &str, ticked: bool) -> DeletePrompt {
+        let remote = AlsoRemote { name: remote.to_owned(), ticked };
+        DeletePrompt::Local { name: name.to_owned(), mode, remote: Some(remote) }
+    }
+
+    fn prompt_with_origin(name: &str, mode: DeleteMode) -> DeletePrompt {
+        prompt_with_remote(name, mode, "origin/topic", false)
+    }
+
+    fn remote_prompt(name: &str) -> DeletePrompt {
+        DeletePrompt::Remote { name: name.to_owned() }
+    }
+
+    fn label_with_upstream(name: &str, upstream: &str) -> RefLabel {
+        RefLabel { upstream: Some(upstream.to_owned()), ..label(name, RefKind::Branch, false) }
+    }
+
+    #[test]
+    fn a_remote_branch_asks_without_a_force_mode() {
+        let mut panel = panel_with_selection(RefKind::RemoteBranch, "origin/topic");
+
+        panel.ask_delete();
+        assert_eq!(panel.confirming_delete(), Some(&remote_prompt("origin/topic")));
+
+        panel.toggle_force();
+        panel.toggle_remote();
+        assert_eq!(panel.confirming_delete(), Some(&remote_prompt("origin/topic")));
+    }
+
+    #[test]
+    fn a_local_branch_with_a_remote_branch_of_the_same_name_gets_the_box_off() {
+        let mut panel = panel_with_selection(RefKind::Branch, "topic");
+
+        panel.ask_delete();
+
+        assert_eq!(panel.confirming_delete(), Some(&prompt_with_origin("topic", DeleteMode::IfMerged)));
+    }
+
+    #[test]
+    fn a_local_branch_without_a_remote_branch_gets_no_box() {
+        let mut panel = panel_with_selection(RefKind::Branch, "other");
+
+        panel.ask_delete();
+
+        assert_eq!(panel.confirming_delete(), Some(&prompt("other", DeleteMode::IfMerged)));
+    }
+
+    #[test]
+    fn the_upstream_decides_which_remote_branch_the_box_names() {
+        let refs = by_commit(vec![
+            label("main", RefKind::Branch, true),
+            label_with_upstream("topic", "backup/work"),
+            label("origin/topic", RefKind::RemoteBranch, false),
+            label("backup/work", RefKind::RemoteBranch, false),
+        ]);
+        let mut panel = BranchPanel::new(&refs);
+        panel.select(RefKind::Branch, "topic".to_owned());
+
+        panel.ask_delete();
+
+        assert_eq!(
+            panel.confirming_delete(),
+            Some(&prompt_with_remote("topic", DeleteMode::IfMerged, "backup/work", false))
+        );
+    }
+
+    #[test]
+    fn the_remote_box_flips_and_leaves_the_force_box_alone() {
+        let mut panel = panel_with_selection(RefKind::Branch, "topic");
+        panel.ask_delete();
+
+        panel.toggle_remote();
+        assert_eq!(
+            panel.confirming_delete(),
+            Some(&prompt_with_remote("topic", DeleteMode::IfMerged, "origin/topic", true))
+        );
+
+        panel.toggle_force();
+        assert_eq!(
+            panel.confirming_delete(),
+            Some(&prompt_with_remote("topic", DeleteMode::Force, "origin/topic", true))
+        );
+
+        panel.toggle_remote();
+        assert_eq!(
+            panel.confirming_delete(),
+            Some(&prompt_with_remote("topic", DeleteMode::Force, "origin/topic", false))
+        );
+    }
+
+    #[test]
+    fn the_remote_box_does_nothing_without_a_box_or_a_question() {
+        let mut panel = panel_with_selection(RefKind::Branch, "other");
+        panel.toggle_remote();
+        assert_eq!(panel.confirming_delete(), None);
+
+        panel.ask_delete();
+        panel.toggle_remote();
+        assert_eq!(panel.confirming_delete(), Some(&prompt("other", DeleteMode::IfMerged)));
+    }
+
+    #[test]
+    fn a_refused_delete_asks_again_with_the_remote_box_off() {
+        let mut panel = panel_with_selection(RefKind::Branch, "topic");
+        panel.ask_delete();
+        panel.toggle_remote();
+
+        panel.ask_again("topic");
+
+        assert_eq!(panel.confirming_delete(), Some(&prompt_with_origin("topic", DeleteMode::IfMerged)));
+    }
+
+    #[test]
+    fn new_refs_drop_the_remote_box_when_its_branch_is_gone_and_keep_the_tick_when_it_stays() {
+        let kept = by_commit(vec![
+            label("main", RefKind::Branch, true),
+            label("topic", RefKind::Branch, false),
+            label("origin/topic", RefKind::RemoteBranch, false),
+        ]);
+        let gone = by_commit(vec![
+            label("main", RefKind::Branch, true),
+            label("topic", RefKind::Branch, false),
+        ]);
+        let mut panel = panel_with_selection(RefKind::Branch, "topic");
+        panel.ask_delete();
+        panel.toggle_remote();
+
+        panel.show_refs(&kept);
+        assert_eq!(
+            panel.confirming_delete(),
+            Some(&prompt_with_remote("topic", DeleteMode::IfMerged, "origin/topic", true))
+        );
+
+        panel.show_refs(&gone);
+        assert_eq!(panel.confirming_delete(), Some(&prompt("topic", DeleteMode::IfMerged)));
+    }
+
+    #[test]
+    fn new_refs_end_the_question_about_a_remote_branch_that_is_gone() {
+        let gone = by_commit(vec![label("main", RefKind::Branch, true)]);
+        let mut panel = panel_with_selection(RefKind::RemoteBranch, "origin/topic");
+        panel.ask_delete();
+
+        panel.show_refs(&gone);
+
+        assert_eq!(panel.confirming_delete(), None);
     }
 
     #[test]
@@ -712,10 +1004,10 @@ mod tests {
         panel.ask_delete();
 
         panel.toggle_force();
-        assert_eq!(panel.confirming_delete(), Some(&prompt("topic", DeleteMode::Force)));
+        assert_eq!(panel.confirming_delete(), Some(&prompt_with_origin("topic", DeleteMode::Force)));
 
         panel.toggle_force();
-        assert_eq!(panel.confirming_delete(), Some(&prompt("topic", DeleteMode::IfMerged)));
+        assert_eq!(panel.confirming_delete(), Some(&prompt_with_origin("topic", DeleteMode::IfMerged)));
     }
 
     #[test]
@@ -735,7 +1027,7 @@ mod tests {
 
         panel.ask_again("topic");
 
-        assert_eq!(panel.confirming_delete(), Some(&prompt("topic", DeleteMode::IfMerged)));
+        assert_eq!(panel.confirming_delete(), Some(&prompt_with_origin("topic", DeleteMode::IfMerged)));
     }
 
     #[test]

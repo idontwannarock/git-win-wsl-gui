@@ -16,7 +16,7 @@ The UI uses [gpui](https://crates.io/crates/gpui-pre) and [gpui-component](https
 - Show a commit with its files and a unified diff.
 - Show the working tree: staged and unstaged files, with a live diff.
 - Stage and unstage a file. Stage all. Discard the changes of one file, of all tracked files, of one hunk, or of selected lines. Create a commit. Amend the last commit.
-- List local and remote branches. Check out, create, and delete a branch.
+- List local and remote branches. Check out, create, and delete a branch, also on the remote.
 - Fetch, pull, and push.
 
 v1 does not do: hunk or line staging, side-by-side diff, rebase, stash, merge editor, light theme, macOS, Linux.
@@ -97,8 +97,9 @@ The branch panel is on the left of a repository.
 
 - **Create**: type a name in the field and press `Create` (or `Enter`). The new branch starts at the current commit, and the app checks it out. Changes in your work tree stay. Git decides which names are valid, and the app shows its message when it refuses one.
 - **Create at another place**: right-click a commit in the history, or a local or remote branch in the branch panel, and choose `Create branch here`. The panel then shows "Start: ..." above the name field. Type a name and press `Create`: the new branch starts there, and the app checks it out. `Clear` removes the start point. A start point stays after a failed `Create` and goes away after a successful one. The new branch does not track the start branch; the first `Push` sets its upstream.
-- **Delete**: select a local branch that is not the current branch, press `Delete`, then press `Delete` again to confirm. The confirmation has a box "Force (delete even if not merged)", off at the start. With the box off, the app runs `git branch -d`. Git refuses a branch that is not fully merged, and the app shows its message and keeps the confirmation open. With the box on, the app runs `git branch -D`, which drops the commits that no other branch holds. Delete removes only the local branch.
-- The app does not delete remote branches.
+- **Delete**: select a local branch that is not the current branch, press `Delete`, then press `Delete` again to confirm. The confirmation has a box "Force (delete even if not merged)", off at the start. With the box off, the app runs `git branch -d`. Git refuses a branch that is not fully merged, and the app shows its message and keeps the confirmation open. With the box on, the app runs `git branch -D`, which drops the commits that no other branch holds. A local branch that has a remote branch gets a second box, "Also delete the remote branch `<remote>/<name>`", off at the start. The box names the remote branch. That is the upstream of the local branch, or else the remote branch with the same name (the only one, or the one on `origin`). With the box on, the app deletes the local branch first. It deletes the remote branch only when the local delete worked, so a refused `git branch -d` leaves the remote branch alone. If the remote delete then fails (for example, no network), the local branch is already gone, and the app shows the message of Git.
+- **Delete a remote branch**: select a remote branch such as `origin/topic`, press `Delete`, then press `Delete` again to confirm. The app runs `git push origin --delete topic` and says that this removes the branch from the remote server. There is no force box, because Git has no force mode for it. The command never asks for a password at a terminal. A branch that someone else already deleted counts as deleted, and the app removes the stale entry from the list.
+- The app does not rename branches.
 
 ## Remote
 
