@@ -57,6 +57,32 @@ pub fn delete(location: &RepoLocation, name: &str, mode: DeleteMode) -> Result<(
     location.run_checked(&["branch", mode.flag(), "--", name]).map(drop)
 }
 
+pub fn remote_counterpart(
+    local: &str,
+    upstream: Option<&str>,
+    remote_branches: &[&str],
+) -> Option<String> {
+    if let Some(upstream) = upstream.filter(|name| remote_branches.contains(name)) {
+        return Some(upstream.to_owned());
+    }
+    let same_name: Vec<&str> = remote_branches
+        .iter()
+        .copied()
+        .filter(|name| same_branch_name(local, name))
+        .collect();
+    match same_name[..] {
+        [only] => Some(only.to_owned()),
+        _ => same_name
+            .into_iter()
+            .find(|name| name.starts_with("origin/"))
+            .map(str::to_owned),
+    }
+}
+
+pub fn same_branch_name(local: &str, remote_branch: &str) -> bool {
+    remote_branch.split_once('/').is_some_and(|(_, branch)| branch == local)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,5 +452,82 @@ mod tests {
         delete(&location, "again", DeleteMode::Force).unwrap();
 
         assert_eq!(branch_names(&location), ["main"]);
+    }
+
+    #[test]
+    fn the_upstream_is_the_remote_branch() {
+        assert_eq!(
+            remote_counterpart("topic", Some("backup/other"), &["origin/topic", "backup/other"]),
+            Some("backup/other".to_owned())
+        );
+    }
+
+    #[test]
+    fn an_upstream_that_is_a_local_branch_is_skipped() {
+        assert_eq!(
+            remote_counterpart("topic", Some("main"), &["origin/topic"]),
+            Some("origin/topic".to_owned())
+        );
+        assert_eq!(remote_counterpart("topic", Some("main"), &["origin/main"]), None);
+    }
+
+    #[test]
+    fn an_upstream_that_is_not_in_the_list_is_skipped() {
+        assert_eq!(remote_counterpart("topic", Some("origin/topic"), &[]), None);
+        assert_eq!(
+            remote_counterpart("topic", Some("origin/topic"), &["backup/topic"]),
+            Some("backup/topic".to_owned())
+        );
+    }
+
+    #[test]
+    fn without_an_upstream_the_same_name_is_used() {
+        assert_eq!(
+            remote_counterpart("topic", None, &["origin/main", "origin/topic"]),
+            Some("origin/topic".to_owned())
+        );
+    }
+
+    #[test]
+    fn with_several_remotes_origin_wins() {
+        assert_eq!(
+            remote_counterpart("topic", None, &["backup/topic", "origin/topic", "mirror/topic"]),
+            Some("origin/topic".to_owned())
+        );
+    }
+
+    #[test]
+    fn with_several_remotes_and_no_origin_there_is_no_choice() {
+        assert_eq!(remote_counterpart("topic", None, &["backup/topic", "mirror/topic"]), None);
+    }
+
+    #[test]
+    fn a_branch_with_a_slash_in_its_name_matches_after_the_remote_only() {
+        assert_eq!(remote_counterpart("topic", None, &["origin/a/topic"]), None);
+        assert_eq!(
+            remote_counterpart("a/topic", None, &["origin/a/topic"]),
+            Some("origin/a/topic".to_owned())
+        );
+    }
+
+    #[test]
+    fn no_remote_branch_gives_none() {
+        assert_eq!(remote_counterpart("topic", None, &[]), None);
+        assert_eq!(remote_counterpart("topic", None, &["origin/main"]), None);
+    }
+
+    #[test]
+    fn a_remote_branch_has_the_same_name_when_only_the_remote_prefix_differs() {
+        assert!(same_branch_name("topic", "origin/topic"));
+        assert!(same_branch_name("topic", "backup/topic"));
+        assert!(same_branch_name("a/topic", "origin/a/topic"));
+    }
+
+    #[test]
+    fn a_remote_branch_with_another_branch_name_is_not_the_same() {
+        assert!(!same_branch_name("fix", "origin/main"));
+        assert!(!same_branch_name("topic", "origin/a/topic"));
+        assert!(!same_branch_name("topic", "topic"));
+        assert!(!same_branch_name("topic", "origin/topic2"));
     }
 }

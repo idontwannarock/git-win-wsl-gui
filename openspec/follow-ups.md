@@ -31,7 +31,7 @@ Open work found while building `v1-core` (archived in `openspec/changes/archive/
 - [ ] 8.27 The result line of a remote command stays until the next remote command. Clear it when the user starts another action (stage, commit, checkout).
 - [x] 8.28 Done in force-delete-branch: after `git branch -d` fails, the confirmation asks "Force delete <name>?" and runs `git branch -D`.
 - [x] 8.29 Done in create-branch-from: right-click a commit row or a branch row and choose `Create branch here`; the next `Create` starts there.
-- [ ] 8.30 Delete a remote branch (`git push origin --delete <name>`), and rename a branch. The remote delete gets its own box "Also delete the remote branch" in the delete confirmation. Git has no force mode for it.
+- [ ] 8.30 Rename a branch. Done in other changes: delete a remote branch (`remote-branch-delete`): the delete confirmation has the box "Also delete the remote branch", and a selected remote branch can be deleted with `Delete`.
 - [ ] 8.31 Remove all untracked files in bulk. Done in other changes: `Discard` (one file), `Discard all changes` (right-click the Unstaged header), `Discard this hunk` (`discard-hunk`), and `Discard selected lines` (right-click the diff, `discard-lines`).
 - [ ] 8.32 Undo a discard. Today a discard cannot be undone, and only the confirmation step guards it.
 - [ ] 8.33 Warn before an amend of a commit that is already pushed. Today the next push is refused and the app never forces a push.

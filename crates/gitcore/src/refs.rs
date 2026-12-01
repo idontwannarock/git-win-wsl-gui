@@ -4,7 +4,7 @@ use crate::runner::RepoLocation;
 use std::collections::HashMap;
 use std::fmt;
 
-const REFS_FORMAT: &str = "--format=%(objectname)%1f%(*objectname)%1f%(refname)%1f%(HEAD)";
+const REFS_FORMAT: &str = "--format=%(objectname)%1f%(*objectname)%1f%(refname)%1f%(HEAD)%1f%(upstream:short)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RefKind {
@@ -19,6 +19,7 @@ pub struct RefLabel {
     pub kind: RefKind,
     pub target: Oid,
     pub is_head: bool,
+    pub upstream: Option<String>,
 }
 
 #[derive(Debug)]
@@ -68,7 +69,7 @@ pub fn parse_refs(output: &[u8]) -> Result<Vec<RefLabel>, ParseError> {
     let mut labels = Vec::new();
     for line in String::from_utf8_lossy(output).lines().filter(|line| !line.is_empty()) {
         let fields: Vec<&str> = line.split('\u{1f}').collect();
-        let [object, peeled, refname, head] = fields[..] else {
+        let [object, peeled, refname, head, upstream] = fields[..] else {
             return Err(ParseError::FieldCount {
                 found: fields.len(),
             });
@@ -80,6 +81,8 @@ pub fn parse_refs(output: &[u8]) -> Result<Vec<RefLabel>, ParseError> {
                 kind,
                 target,
                 is_head: head == "*",
+                upstream: (kind == RefKind::Branch && !upstream.is_empty())
+                    .then(|| upstream.to_owned()),
             });
         }
     }
@@ -116,7 +119,17 @@ mod tests {
     const TAG_OBJECT: &str = "3333333333333333333333333333333333333333";
 
     fn line(object: &str, peeled: &str, refname: &str, head: &str) -> String {
-        [object, peeled, refname, head].join("\u{1f}")
+        line_with_upstream(object, peeled, refname, head, "")
+    }
+
+    fn line_with_upstream(
+        object: &str,
+        peeled: &str,
+        refname: &str,
+        head: &str,
+        upstream: &str,
+    ) -> String {
+        [object, peeled, refname, head, upstream].join("\u{1f}")
     }
 
     fn parse(lines: &[String]) -> Vec<RefLabel> {
@@ -129,6 +142,7 @@ mod tests {
             kind,
             target: Oid::parse(target).unwrap(),
             is_head,
+            upstream: None,
         }
     }
 
@@ -194,6 +208,36 @@ mod tests {
     }
 
     #[test]
+    fn a_local_branch_keeps_its_upstream() {
+        let text = line_with_upstream(FIRST, "", "refs/heads/topic", " ", "origin/topic");
+        let labels = parse(&[text]);
+        assert_eq!(labels[0].upstream.as_deref(), Some("origin/topic"));
+    }
+
+    #[test]
+    fn an_empty_upstream_field_gives_none() {
+        let labels = parse(&[line_with_upstream(FIRST, "", "refs/heads/topic", " ", "")]);
+        assert_eq!(labels[0].upstream, None);
+    }
+
+    #[test]
+    fn remote_branches_and_tags_have_no_upstream() {
+        let labels = parse(&[
+            line_with_upstream(FIRST, "", "refs/remotes/origin/topic", " ", "origin/other"),
+            line_with_upstream(FIRST, "", "refs/tags/v1", " ", "origin/other"),
+        ]);
+        assert_eq!(labels[0].upstream, None);
+        assert_eq!(labels[1].upstream, None);
+    }
+
+    #[test]
+    fn rejects_a_line_with_four_fields() {
+        let four = [FIRST, "", "refs/heads/main", " "].join("\u{1f}");
+        assert_eq!(parse_refs(four.as_bytes()), Err(ParseError::FieldCount { found: 4 }));
+    }
+
+
+    #[test]
     fn rejects_an_object_id_that_is_not_hex() {
         let bad = line("zzz", "", "refs/heads/main", " ");
         assert_eq!(
@@ -256,6 +300,31 @@ mod tests {
             ]
         );
         assert!(refs.iter().all(|label| label.target == head));
+    }
+
+    #[test]
+    fn lists_the_upstream_of_a_real_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let location = RepoLocation::parse(dir.path().to_str().unwrap()).unwrap();
+        let identity = ["-c", "user.name=Tester", "-c", "user.email=t@example.com"];
+        let run = |args: &[&str]| {
+            let mut full = identity.to_vec();
+            full.extend_from_slice(args);
+            let output = location.run(&full).unwrap();
+            assert!(output.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        };
+        run(&["init", "-q", "-b", "main"]);
+        run(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        run(&["branch", "topic"]);
+        run(&["branch", "--set-upstream-to", "main", "topic"]);
+
+        let refs = list_refs(&location).unwrap();
+
+        let upstream_of = |name: &str| {
+            refs.iter().find(|label| label.name == name).unwrap().upstream.clone()
+        };
+        assert_eq!(upstream_of("topic").as_deref(), Some("main"));
+        assert_eq!(upstream_of("main"), None);
     }
 
     #[test]
