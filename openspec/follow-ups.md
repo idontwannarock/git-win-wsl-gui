@@ -36,4 +36,4 @@ Open work found while building `v1-core` (archived in `openspec/changes/archive/
 - [ ] 8.32 Undo a discard. Today a discard cannot be undone, and only the confirmation step guards it.
 - [ ] 8.33 Warn before an amend of a commit that is already pushed. Today the next push is refused and the app never forces a push.
 - [ ] 8.34 The confirmation of a discard (and of a branch delete) moves the lists when it appears. Reserve the space or show it in a fixed place. Same cause as 8.26.
-- [ ] 8.35 Move other buttons into right-click menus (Checkout and Delete in the branch panel, Stage and Unstage and Discard in the file lists), so a panel has fewer buttons. The user asked for this style while we designed 8.29.
+- [ ] 8.35 Move other buttons into right-click menus (Checkout and Delete in the branch panel, Stage and Unstage and Discard in the file lists), so a panel has fewer buttons. The user asked for this style while we designed 8.29. Done in `branch-menu`: the branch panel (Checkout, Delete, Rename and the name input are now menu items and keys, `Insert` `Delete` `F2` `Enter`). Left for `file-menu`: Stage, Unstage, Discard in the file lists.

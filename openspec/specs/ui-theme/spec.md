@@ -2,9 +2,7 @@
 
 ## Purpose
 Define the Console dark theme, keyboard access, reduced motion, and the no-ornament rule.
-
 ## Requirements
-
 ### Requirement: Console dark theme
 The system SHALL use one dark theme based on the Hallmark "Console" tokens: paper `oklch(17% 0.008 250)`, paper-2 `oklch(21% 0.009 250)`, ink `oklch(95% 0.005 250)`, muted `oklch(71% 0.01 250)`, rule `oklch(31% 0.01 250)`, accent `oklch(82% 0.15 80)`, ok `oklch(76% 0.15 150)`, bad `oklch(70% 0.17 25)`, card radius 10 px. Code and hashes SHALL use a monospace font. All other UI text SHALL use one sans-serif font.
 
@@ -20,11 +18,15 @@ Body text and code SHALL have a contrast ratio of at least 4.5:1 against its bac
 - **THEN** every text/background pair used by the app meets its ratio
 
 ### Requirement: Keyboard access
-Every action in v1 SHALL be reachable by keyboard. The focused element SHALL show a visible focus ring in the accent color. The Tab order SHALL follow the visual order.
+Every action in v1 SHALL be reachable by keyboard. The focused element SHALL show a visible focus ring in the accent color. The Tab order SHALL follow the visual order. Actions that a right-click menu offers SHALL also have a key on the list that holds the row: in the branch list `Enter` (checkout), `Delete` (delete), `F2` (rename), and `Insert` (new branch).
 
 #### Scenario: Stage by keyboard
 - **WHEN** focus is on a file row and the user presses Space
 - **THEN** the file is staged or unstaged
+
+#### Scenario: Branch actions by keyboard
+- **WHEN** focus is on the branch list with a branch selected and the user presses `Enter`, `Delete`, `F2`, or `Insert`
+- **THEN** the branch is checked out, the delete confirmation opens, the rename box opens, or the create box opens
 
 ### Requirement: Reduced motion
 The system SHALL use no animation that is not needed to explain a state change. The system SHALL respect the Windows "show animations" setting by turning off all animation when it is off.
@@ -39,3 +41,4 @@ The UI SHALL NOT use gradient text, glow effects, decorative icons without a fun
 #### Scenario: Design review
 - **WHEN** a reviewer checks the UI against this list
 - **THEN** no listed ornament is present
+

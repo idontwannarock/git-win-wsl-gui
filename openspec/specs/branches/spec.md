@@ -11,7 +11,7 @@ The system SHALL list local branches and remote branches in a side panel. The cu
 - **THEN** the panel shows local branches and remote branches, with the current branch marked
 
 ### Requirement: Checkout
-The system SHALL let the user check out a local branch by double-click or by a menu action. The system SHALL check out a remote branch by creating a tracking local branch.
+The system SHALL let the user check out a local branch by double-click, by the key `Enter` when the branch list has focus, or by the item `Checkout` in the right-click menu of its row. The system SHALL check out a remote branch the same ways, by creating a tracking local branch. The item `Checkout` SHALL be grey for the current branch and while a command runs.
 
 #### Scenario: Checkout a local branch
 - **WHEN** the user checks out a local branch and the work tree is clean
@@ -25,24 +25,40 @@ The system SHALL let the user check out a local branch by double-click or by a m
 - **WHEN** the user checks out `origin/feature`
 - **THEN** the system creates local `feature` that tracks `origin/feature` and checks it out
 
+#### Scenario: Checkout from the menu
+- **WHEN** the user right-clicks a branch that is not current and chooses `Checkout`
+- **THEN** HEAD moves to that branch, as with a double-click
+
+#### Scenario: The current branch
+- **WHEN** the user right-clicks the current branch
+- **THEN** the item `Checkout` is grey
+
 ### Requirement: Create branch
-The system SHALL let the user create a local branch from a name typed in the branch panel. The new branch SHALL start at the start point that the user chose, or at the current commit when none is chosen, and SHALL be checked out. The user SHALL choose a start point with the item `Create branch here` in the right-click menu of a commit row or of a branch row. The system SHALL NOT create a branch when the name is empty, or when Git refuses the name or the start point.
+The system SHALL let the user create a local branch with a box in the branch panel. The user SHALL open the box with the item `New branch` in the right-click menu of the branch panel (the header "Branches" or the empty part under the rows), with the key `Insert` when the branch list has focus, or with the item `Create branch here` in the right-click menu of a commit row or of a branch row. The box SHALL have the title "New branch", the line "Start: `<place>`" (the short commit id, or the branch name) or "Start: the current commit" when no place was chosen, an input, and the buttons `Create` and `Cancel`. The new branch SHALL start at that place and SHALL be checked out. The system SHALL NOT create a branch when the trimmed name is empty, or when Git refuses the name or the start point. When no box is open, the branch panel SHALL show no name input and no `Create` button.
 
 #### Scenario: Create
-- **WHEN** the user types `topic` and presses `Create`
-- **THEN** branch `topic` exists at the current commit, HEAD is on `topic`, the name field is empty, and the graph, branch list, and status update
+- **WHEN** the user right-clicks the branch panel, chooses `New branch`, types `topic`, and presses `Create`
+- **THEN** branch `topic` exists at the current commit, HEAD is on `topic`, the box closes, and the graph, branch list, and status update
+
+#### Scenario: Nothing resident
+- **WHEN** no box is open
+- **THEN** the branch panel shows the header, the list, and no input and no button
+
+#### Scenario: Create by key
+- **WHEN** the branch list has focus and the user presses `Insert`
+- **THEN** the create box opens with "Start: the current commit"
 
 #### Scenario: Work-tree changes stay
 - **WHEN** the work tree has changes and the user creates a branch
 - **THEN** the changes are still in the work tree on the new branch
 
 #### Scenario: Empty name
-- **WHEN** the name field is empty or holds only spaces
+- **WHEN** the input is empty or holds only spaces
 - **THEN** `Create` is disabled
 
 #### Scenario: Create fails
 - **WHEN** Git refuses the name (the branch exists, or the name is not valid)
-- **THEN** the system shows the git error text, no branch is created, and HEAD does not change
+- **THEN** the system shows the git error text, no branch is created, HEAD does not change, and the box stays open with the typed name and the start
 
 #### Scenario: Name that looks like an option
 - **WHEN** the user types `-x`
@@ -50,25 +66,19 @@ The system SHALL let the user create a local branch from a name typed in the bra
 
 #### Scenario: Start at a commit
 - **WHEN** the user right-clicks a commit row, chooses `Create branch here`, types `topic`, and presses `Create`
-- **THEN** the branch panel showed "Start: `<short commit id>`" before the press, branch `topic` exists at that commit, and HEAD is on `topic`
+- **THEN** the box showed "Start: `<short commit id>`" before the press, branch `topic` exists at that commit, and HEAD is on `topic`
 
 #### Scenario: Start at a branch
 - **WHEN** the user right-clicks a local or remote branch row, chooses `Create branch here`, types `topic`, and presses `Create`
 - **THEN** branch `topic` exists at the commit of that branch, and HEAD is on `topic`
 
-#### Scenario: Clear the start point
-- **WHEN** a start point is set and the user presses its clear button
-- **THEN** the "Start:" line disappears and `Create` starts at the current commit
+#### Scenario: Cancel
+- **WHEN** the user presses `Cancel`, or selects a branch
+- **THEN** no branch is created and the box closes
 
-#### Scenario: Start point after create
-- **WHEN** a create with a start point succeeds
-- **THEN** the "Start:" line disappears
-- **WHEN** a create with a start point fails
-- **THEN** the "Start:" line stays
-
-#### Scenario: Newer start point stays
-- **WHEN** the user chooses another start point while a create runs, and the create succeeds
-- **THEN** the new start point stays, because only the start point that the create used is cleared
+#### Scenario: Another box stays
+- **WHEN** the user opens a create box at another place while a create runs, and the first create succeeds
+- **THEN** the other box stays open, because a finished create closes only its own box
 
 #### Scenario: No tracking
 - **WHEN** the user creates a branch at a remote branch
@@ -79,7 +89,7 @@ The system SHALL let the user create a local branch from a name typed in the bra
 - **THEN** the new branch starts at that branch, and Git reads the name as a branch and not as an option
 
 ### Requirement: Delete branch
-The system SHALL let the user delete a selected local branch that is not the current branch, or a selected remote branch. The system SHALL ask for confirmation before it deletes.
+The system SHALL let the user delete a local branch that is not the current branch, or a remote branch. The user SHALL start the delete with the item `Delete` in the right-click menu of the branch row, or with the key `Delete` when the branch list has focus and the row is selected. The system SHALL ask for confirmation before it deletes.
 
 For a local branch, the confirmation SHALL have a check box "Force (delete even if not merged)", off at the start. When the box is off, the system SHALL delete only a branch that Git considers fully merged. When the box is on, the system SHALL delete the branch even if it is not merged.
 
@@ -88,16 +98,16 @@ For a local branch that has a remote branch, the confirmation SHALL also have a 
 For a remote branch, the confirmation SHALL say "Delete the remote branch `<remote>/<name>`?" and SHALL say that the delete changes the remote server. It SHALL have no force box. On confirm, the system SHALL run `git push <remote> --delete <name>`. The command SHALL NOT ask for a password at a terminal and SHALL show the message of Git when it fails.
 
 #### Scenario: Delete a merged branch
-- **WHEN** the user selects a merged local branch, presses `Delete`, and confirms with the box off
+- **WHEN** the user chooses `Delete` on a merged local branch and confirms with the box off
 - **THEN** the branch is gone from the list and from the repository
 
 #### Scenario: Cancel
-- **WHEN** the user presses `Delete` and then `Cancel`, or selects another branch
+- **WHEN** the user chooses `Delete` and then presses `Cancel`, or selects another branch
 - **THEN** no branch is deleted and the confirmation disappears
 
 #### Scenario: Not deletable
-- **WHEN** the selection is the current branch, a tag, or nothing
-- **THEN** `Delete` is disabled
+- **WHEN** the user right-clicks the current local branch
+- **THEN** the item `Delete` is grey, and the key `Delete` does nothing
 
 #### Scenario: Unmerged branch, box off
 - **WHEN** the user confirms the delete of a branch that is not fully merged with the box off
@@ -112,7 +122,7 @@ For a remote branch, the confirmation SHALL say "Delete the remote branch `<remo
 - **THEN** the system shows the git error text, the branch stays, and the confirmation disappears
 
 #### Scenario: Remote box names the upstream
-- **WHEN** the user selects local `topic` whose upstream is `origin/topic` and presses `Delete`
+- **WHEN** the user chooses `Delete` on local `topic` whose upstream is `origin/topic`
 - **THEN** the confirmation shows the box "Also delete the remote branch `origin/topic`", off
 
 #### Scenario: Remote box uses the same name
@@ -120,7 +130,7 @@ For a remote branch, the confirmation SHALL say "Delete the remote branch `<remo
 - **THEN** the box names `origin/topic`
 
 #### Scenario: Another name is marked
-- **WHEN** the user selects local `fix` whose upstream is `origin/main` and presses `Delete`
+- **WHEN** the user chooses `Delete` on local `fix` whose upstream is `origin/main`
 - **THEN** the box names `origin/main` in bold and the red line "Its name is not `fix`." shows under it
 - **WHEN** the remote branch has the same name as the local branch
 - **THEN** the box has no bold label and no red line
@@ -148,7 +158,7 @@ For a remote branch, the confirmation SHALL say "Delete the remote branch `<remo
 - **THEN** the system shows the message of Git, the local branch is gone, and the remote branch stays in the list
 
 #### Scenario: Delete a remote branch
-- **WHEN** the user selects `origin/topic`, presses `Delete`, and confirms
+- **WHEN** the user chooses `Delete` on `origin/topic` and confirms
 - **THEN** the branch is gone from the remote repository and from the list, and local branches do not change
 
 #### Scenario: Remote branch with a slash
@@ -169,14 +179,18 @@ For a remote branch, the confirmation SHALL say "Delete the remote branch `<remo
 
 #### Scenario: Busy
 - **WHEN** a Fetch, Pull, Push, or another action runs
-- **THEN** `Delete` and the confirmation do not start another command until it ends
+- **THEN** the item `Delete`, the key `Delete`, and the confirmation do not start another command until it ends
 
 ### Requirement: Rename branch
-The system SHALL let the user rename a local branch, the current branch included. The right-click menu of a local branch row SHALL have the item `Rename`. A remote branch row SHALL NOT have it. `Rename` SHALL open a box in the branch panel with the title "Rename `<name>`", an input that holds the old name, and the buttons `Rename` and `Cancel`. On `Rename`, the system SHALL run `git branch -m -- <old> <new>` with the trimmed new name. `Rename` SHALL be disabled when the trimmed input is empty, and while another branch command, Fetch, Pull, or Push runs. The system SHALL NOT overwrite a branch that exists, and SHALL NOT change the remote branch or the upstream setting of the branch.
+The system SHALL let the user rename a local branch, the current branch included. The user SHALL start the rename with the item `Rename` in the right-click menu of a local branch row, or with the key `F2` when the branch list has focus and a local branch is selected. A remote branch row SHALL NOT have the item. `Rename` SHALL open a box in the branch panel with the title "Rename `<name>`", an input that holds the old name, and the buttons `Rename` and `Cancel`. On `Rename`, the system SHALL run `git branch -m -- <old> <new>` with the trimmed new name. `Rename` SHALL be disabled when the trimmed input is empty, and while another branch command, Fetch, Pull, or Push runs. The system SHALL NOT overwrite a branch that exists, and SHALL NOT change the remote branch or the upstream setting of the branch.
 
 #### Scenario: Rename a branch
 - **WHEN** the user right-clicks local branch `topic`, chooses `Rename`, types `topic2` over the old name, and presses `Rename`
 - **THEN** branch `topic2` exists, `topic` is gone, the box closes, and the branch list and the graph show `topic2`
+
+#### Scenario: Rename by key
+- **WHEN** a local branch is selected, the branch list has focus, and the user presses `F2`
+- **THEN** the rename box opens for that branch
 
 #### Scenario: Rename the current branch
 - **WHEN** the user renames the current branch
@@ -184,7 +198,7 @@ The system SHALL let the user rename a local branch, the current branch included
 
 #### Scenario: Remote branch has no item
 - **WHEN** the user right-clicks a remote branch row
-- **THEN** the menu has no `Rename`
+- **THEN** the menu has no `Rename`, and `F2` does nothing
 
 #### Scenario: Empty name
 - **WHEN** the input is empty or holds only spaces
@@ -199,7 +213,7 @@ The system SHALL let the user rename a local branch, the current branch included
 - **THEN** no branch changes and the box closes
 
 #### Scenario: One box at a time
-- **WHEN** the rename box is open and the user opens the delete confirmation, or the reverse
+- **WHEN** a create box, a rename box, or a delete confirmation is open and the user opens another one
 - **THEN** the first box closes and only the second shows
 
 #### Scenario: The branch goes away
