@@ -78,16 +78,17 @@ impl BranchPanel {
         self.confirming_delete = None;
     }
 
-    fn can_delete(&self) -> bool {
+    fn deletable_branch(&self) -> Option<&RefLabel> {
         self.selected_branch()
-            .is_some_and(|label| label.kind == RefKind::RemoteBranch || !label.is_head)
+            .filter(|label| label.kind == RefKind::RemoteBranch || !label.is_head)
+    }
+
+    fn can_delete(&self) -> bool {
+        self.deletable_branch().is_some()
     }
 
     fn ask_delete(&mut self) {
-        if !self.can_delete() {
-            return;
-        }
-        let Some(label) = self.selected_branch() else {
+        let Some(label) = self.deletable_branch() else {
             return;
         };
         let prompt = match label.kind {
@@ -405,7 +406,7 @@ impl RepoView {
                 let also = remote.filter(|remote| remote.ticked).map(|remote| remote.name);
                 self.start_local_delete(name, mode, also, cx);
             }
-            DeletePrompt::Remote { name } => self.start_remote_delete(name, false, cx),
+            DeletePrompt::Remote { name } => self.start_remote_delete(name, cx),
         }
     }
 
@@ -440,7 +441,7 @@ impl RepoView {
         cx: &mut Context<Self>,
     ) {
         if let (Ok(()), Some(remote)) = (&result, also_remote) {
-            self.start_remote_delete(remote, true, cx);
+            self.start_remote_delete(remote, cx);
             return;
         }
         if let (Err(_), DeleteMode::IfMerged, Some(graph)) = (&result, mode, self.graph_mut()) {
@@ -449,7 +450,7 @@ impl RepoView {
         self.finish_branch_command(result, cx);
     }
 
-    fn start_remote_delete(&mut self, remote_branch: String, local_deleted: bool, cx: &mut Context<Self>) {
+    fn start_remote_delete(&mut self, remote_branch: String, cx: &mut Context<Self>) {
         let Some(graph) = self.graph_mut() else {
             return;
         };
@@ -459,16 +460,12 @@ impl RepoView {
         });
         graph.working.action_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| this.finish_remote_delete(result, local_deleted, cx)).ok();
+            this.update(cx, |this, cx| this.finish_remote_delete(result, cx)).ok();
         }));
         cx.notify();
     }
 
-    fn finish_remote_delete(&mut self, result: Result<(), String>, local_deleted: bool, cx: &mut Context<Self>) {
-        if !local_deleted {
-            self.finish_branch_command(result, cx);
-            return;
-        }
+    fn finish_remote_delete(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
         let failure = result.err();
         self.finish_branch_command(Ok(()), cx);
         if let (Some(text), Some(graph)) = (failure, self.graph_mut()) {
