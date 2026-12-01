@@ -5,7 +5,7 @@ The user wants clean panels: an action that needs a target (a file) appears afte
 ## What Changes
 
 - Right-click a file row in the Unstaged list: `Stage` and `Discard`. Right-click a file row in the Staged list: `Unstage`. A menu item selects its row first and then acts, so it acts on the row under the pointer.
-- `Discard` is grey for a file that cannot be discarded (a staged file, a conflicted file, an added, renamed, or copied file). All items are grey while a command runs.
+- `Discard` is grey for a file that cannot be discarded (a conflicted file, an added, renamed, or copied file). A row of the Staged list has only `Unstage`. All items are grey while a command runs.
 - The key `Delete` on the focused Unstaged list asks to discard the selected file (the same question as before). `Space` stays for stage and unstage.
 - The `Discard` button goes away. The confirmation question appears as before, after the user chose `Discard` or pressed `Delete`.
 - Stays resident: `Stage all` (a group action), the commit message box, `Amend`, and `Commit` (high frequency), and the right-click items of the "Unstaged" header and of the diff.

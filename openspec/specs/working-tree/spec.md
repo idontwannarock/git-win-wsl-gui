@@ -88,8 +88,12 @@ The system SHALL let the user discard the work-tree changes of one unstaged file
 - **THEN** the file is unchanged and the confirmation disappears
 
 #### Scenario: Not discardable
-- **WHEN** the user right-clicks a staged file or a conflicted file, or presses `Delete` with such a file selected, or with nothing selected
-- **THEN** the item `Discard` is grey, and the key does nothing
+- **WHEN** the user right-clicks a conflicted file in the Unstaged list
+- **THEN** the item `Discard` is grey
+- **WHEN** the user right-clicks a staged file
+- **THEN** the menu has only `Unstage`
+- **WHEN** the user presses `Delete` with a staged file, a conflicted file, or nothing selected
+- **THEN** nothing happens
 
 ### Requirement: Amend the last commit
 The system SHALL let the user amend the last commit with the staged files and a message, with `git commit --amend`. The system SHALL fill an empty message box with the message of the last commit when the user turns amend on. The system SHALL disable amend when the branch has no commit. The system SHALL apply the user's git config, hooks, and signing settings unchanged.
