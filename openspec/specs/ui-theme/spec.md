@@ -2,7 +2,9 @@
 
 ## Purpose
 Define the Console dark theme, keyboard access, reduced motion, and the no-ornament rule.
+
 ## Requirements
+
 ### Requirement: Console dark theme
 The system SHALL use one dark theme based on the Hallmark "Console" tokens: paper `oklch(17% 0.008 250)`, paper-2 `oklch(21% 0.009 250)`, ink `oklch(95% 0.005 250)`, muted `oklch(71% 0.01 250)`, rule `oklch(31% 0.01 250)`, accent `oklch(82% 0.15 80)`, ok `oklch(76% 0.15 150)`, bad `oklch(70% 0.17 25)`, card radius 10 px. Code and hashes SHALL use a monospace font. All other UI text SHALL use one sans-serif font.
 
@@ -41,4 +43,3 @@ The UI SHALL NOT use gradient text, glow effects, decorative icons without a fun
 #### Scenario: Design review
 - **WHEN** a reviewer checks the UI against this list
 - **THEN** no listed ornament is present
-

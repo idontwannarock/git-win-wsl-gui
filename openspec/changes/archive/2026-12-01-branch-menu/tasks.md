@@ -15,3 +15,10 @@
 
 - [x] 4.1 `README.md`: the Branches section (menu items, the create box, no resident controls) and the key table (`Delete`, `F2`, `Insert`, and the line "Every v1 action works without a mouse"). `openspec/follow-ups.md`: 8.35 notes that the branch panel is done and the file lists remain.
 - [x] 4.2 Run `cargo test`, `cargo clippy -- -D warnings`, `cargo build --release`, and the tests with an empty `GIT_CONFIG_GLOBAL`; `openspec validate --specs`. Result: 142 app tests and 309 gitcore tests passed (empty `GIT_CONFIG_GLOBAL`), clippy was clean, the release build passed.
+
+## 5. Review fixes
+
+- [x] 5.1 Design lens: the create box and the rename box share one input, so a box opened while a command runs (`New branch`, `Insert`, `F2`, the menu `Rename`) cleared the text of the command in progress, and a finished create with no start could close the new box (two boxes without a start look equal). Fix: `start_create` and `start_rename` do nothing while a command runs, and the item `New branch` is grey (as `ask_delete` and the row menu already were). Spec: the Create requirement says so. Not covered by a unit test (the guard is in the view, which needs a window); not checked by hand (a command that runs long enough was not at hand).
+- [x] 5.2 Design lens: the commit changed blank lines in `openspec/specs/ui-theme/spec.md` that the archive tool rewrote. Restored.
+- Correctness lens: nothing found. Lenses not run: failure-handling, tests, security, comments, conventions.
+- Known gap: the menu item `Create branch here` on a commit row is not grey while a command runs; it does nothing then.

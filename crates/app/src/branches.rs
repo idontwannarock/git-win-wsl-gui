@@ -374,6 +374,9 @@ impl RepoView {
         let Some(graph) = self.graph_mut() else {
             return;
         };
+        if graph.working.busy() {
+            return;
+        }
         graph.branches.ask_create(start);
         self.open_input(String::new(), window, cx);
     }
@@ -420,6 +423,9 @@ impl RepoView {
         let Some(graph) = self.graph_mut() else {
             return;
         };
+        if graph.working.busy() {
+            return;
+        }
         if graph.branches.ask_rename(&name) {
             self.open_input(name, window, cx);
         }
@@ -737,10 +743,11 @@ fn branch_row_menu(
 
 fn new_branch_menu(
     view: Entity<RepoView>,
+    busy: bool,
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
     move |menu, _, _| {
         let view = view.clone();
-        menu.item(PopupMenuItem::new("New branch").on_click(move |_, window, cx| {
+        menu.item(PopupMenuItem::new("New branch").disabled(busy).on_click(move |_, window, cx| {
             view.update(cx, |this, cx| this.start_create(None, window, cx));
         }))
     }
@@ -895,7 +902,7 @@ graph: &GraphState, cx: &mut Context<RepoView>) -> AnyElement {
             div()
                 .id("branches-header")
                 .child(Label::new("Branches"))
-                .context_menu(new_branch_menu(cx.entity())),
+                .context_menu(new_branch_menu(cx.entity(), busy)),
         )
         .child(
             list_region("branches-region", &graph.branches_nav.focus, cx.theme().ring)
@@ -923,7 +930,7 @@ graph: &GraphState, cx: &mut Context<RepoView>) -> AnyElement {
                     .track_scroll(&graph.branches_nav.scroll)
                     .size_full(),
                 )
-                .context_menu(new_branch_menu(cx.entity())),
+                .context_menu(new_branch_menu(cx.entity(), busy)),
         )
         .children(panel.error.clone().map(|error| {
             div()
