@@ -119,15 +119,23 @@ impl BranchPanel {
         self.renaming = None;
     }
 
-    fn ask_rename(&mut self, name: &str) {
-        if self.local_branch_exists(name) {
+    fn ask_rename(&mut self, name: &str) -> bool {
+        let exists = self.local_branch_exists(name);
+        if exists {
             self.renaming = Some(name.to_owned());
             self.confirming_delete = None;
         }
+        exists
     }
 
     fn cancel_rename(&mut self) {
         self.renaming = None;
+    }
+
+    fn end_rename(&mut self, name: &str) {
+        if self.renaming() == Some(name) {
+            self.renaming = None;
+        }
     }
 
     fn renaming(&self) -> Option<&str> {
@@ -399,8 +407,7 @@ impl RepoView {
         let Some(graph) = self.graph_mut() else {
             return;
         };
-        graph.branches.ask_rename(&name);
-        if graph.branches.renaming() != Some(name.as_str()) {
+        if !graph.branches.ask_rename(&name) {
             return;
         }
         if graph.branches.rename.is_none() {
@@ -444,20 +451,21 @@ impl RepoView {
             return;
         }
         let location = graph.location.clone();
+        let renamed = from.clone();
         graph.branches.error = None;
         let task = cx.background_executor().spawn(async move {
             rename(&location, &from, &to).map_err(|error| error.to_string())
         });
         graph.working.action_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| this.finish_rename(result, cx)).ok();
+            this.update(cx, |this, cx| this.finish_rename(&renamed, result, cx)).ok();
         }));
         cx.notify();
     }
 
-    fn finish_rename(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+    fn finish_rename(&mut self, from: &str, result: Result<(), String>, cx: &mut Context<Self>) {
         if let (Ok(()), Some(graph)) = (&result, self.graph_mut()) {
-            graph.branches.cancel_rename();
+            graph.branches.end_rename(from);
         }
         self.finish_branch_command(result, cx);
     }
@@ -1321,6 +1329,28 @@ mod tests {
             label("topic2", RefKind::Branch, false),
         ]));
         assert_eq!(panel.renaming(), None);
+    }
+
+    #[test]
+    fn a_finished_rename_closes_only_its_own_box() {
+        let mut panel = panel_with_selection(RefKind::Branch, "topic");
+
+        panel.ask_rename("topic");
+        panel.ask_rename("other");
+        panel.end_rename("topic");
+        assert_eq!(panel.renaming(), Some("other"));
+
+        panel.end_rename("other");
+        assert_eq!(panel.renaming(), None);
+    }
+
+    #[test]
+    fn asking_to_rename_says_whether_the_box_opened() {
+        let mut panel = panel_with_selection(RefKind::Branch, "topic");
+
+        assert!(panel.ask_rename("topic"));
+        assert!(!panel.ask_rename("nope"));
+        assert_eq!(panel.renaming(), Some("topic"));
     }
 
     #[test]
