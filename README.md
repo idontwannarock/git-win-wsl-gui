@@ -80,7 +80,7 @@ The tab bar works with the mouse only. Keyboard shortcuts for tabs are not avail
 
 The app saves the position, the size, and the maximized state of the window in `%LOCALAPPDATA%\git-win-wsl-gui\window.txt` when you close the window. The next start opens the window the same way. A maximized window keeps its normal size for the restore button.
 
-- A first start, a damaged file, or a saved window that is not usable gives the default window: centered, 1280 x 800 pixels or 90 percent of the screen. A window is not usable when it is smaller than 400 x 300 pixels, or when its top middle is outside every screen (for example, you unplugged a monitor).
+- A first start, a damaged file, or a saved window that is not usable gives the default window: centered, 1280 x 800 pixels or 90 percent of the screen. A window is not usable when it is smaller than 400 x 300 pixels, or when its top middle or its center is outside the screen (for example, you unplugged a monitor). A window closed on a second monitor opens on that monitor.
 - The app saves only when you close the window. A crash or a kill from the task manager keeps the previous saved window.
 
 ## Changes

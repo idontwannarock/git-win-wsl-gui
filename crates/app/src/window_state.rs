@@ -69,7 +69,7 @@ pub fn decode(text: &str) -> Option<WindowBounds> {
         *number = words.next()?.parse::<i32>().ok()? as f32;
     }
     let [x, y, width, height] = numbers;
-    if words.next().is_some() || width <= 0.0 || height <= 0.0 {
+    if words.next().is_some() {
         return None;
     }
     let area = bounds(point(px(x), px(y)), size(px(width), px(height)));
@@ -80,11 +80,15 @@ pub fn decode(text: &str) -> Option<WindowBounds> {
     }
 }
 
-pub fn usable(saved: WindowBounds, screens: &[Bounds<Pixels>]) -> Option<WindowBounds> {
+pub fn usable(saved: WindowBounds, screens: &[Bounds<Pixels>]) -> Option<(WindowBounds, usize)> {
     let area = saved.get_bounds();
     let grab = point(area.origin.x + area.size.width / 2.0, area.origin.y + px(GRAB_DEPTH));
     let big_enough = area.size.width >= px(MIN_WIDTH) && area.size.height >= px(MIN_HEIGHT);
-    (big_enough && screens.iter().any(|screen| screen.contains(&grab))).then_some(saved)
+    if !big_enough {
+        return None;
+    }
+    let index = screens.iter().position(|screen| screen.contains(&grab))?;
+    screens[index].contains(&area.center()).then_some((saved, index))
 }
 
 #[cfg(test)]
@@ -148,12 +152,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_width_or_height_of_zero_or_less_gives_none() {
-        assert_eq!(decode("windowed 1 2 0 400\n"), None);
-        assert_eq!(decode("windowed 1 2 500 -3\n"), None);
-    }
-
     fn screens() -> Vec<Bounds<Pixels>> {
         vec![area(0.0, 0.0, 1920.0, 1040.0), area(1920.0, 0.0, 1280.0, 1000.0)]
     }
@@ -161,13 +159,13 @@ mod tests {
     #[test]
     fn a_window_inside_one_screen_is_usable() {
         let window = WindowBounds::Windowed(area(100.0, 100.0, 1280.0, 800.0));
-        assert_eq!(usable(window, &screens()), Some(window));
+        assert_eq!(usable(window, &screens()), Some((window, 0)));
     }
 
     #[test]
     fn a_window_on_the_second_screen_is_usable() {
         let window = WindowBounds::Windowed(area(2000.0, 50.0, 1000.0, 700.0));
-        assert_eq!(usable(window, &screens()), Some(window));
+        assert_eq!(usable(window, &screens()), Some((window, 1)));
     }
 
     #[test]
@@ -183,15 +181,30 @@ mod tests {
     #[test]
     fn a_window_that_sticks_out_but_keeps_its_top_middle_on_a_screen_is_usable() {
         let window = WindowBounds::Windowed(area(-400.0, 100.0, 1000.0, 700.0));
-        assert_eq!(usable(window, &screens()), Some(window));
+        assert_eq!(usable(window, &screens()), Some((window, 0)));
     }
 
     #[test]
     fn the_top_middle_is_checked_ten_pixels_below_the_top_edge() {
         let just_inside = WindowBounds::Windowed(area(100.0, -10.0, 1000.0, 700.0));
         let just_outside = WindowBounds::Windowed(area(100.0, -11.0, 1000.0, 700.0));
-        assert_eq!(usable(just_inside, &screens()), Some(just_inside));
+        assert_eq!(usable(just_inside, &screens()), Some((just_inside, 0)));
         assert_eq!(usable(just_outside, &screens()), None);
+    }
+
+    #[test]
+    fn a_tall_window_whose_center_is_below_the_screen_is_not_usable() {
+        let window = WindowBounds::Windowed(area(100.0, 900.0, 1000.0, 800.0));
+        assert_eq!(usable(window, &screens()), None);
+    }
+
+    #[test]
+    fn a_window_whose_top_middle_and_center_are_on_different_screens_is_not_usable() {
+        let stacked = [area(0.0, 0.0, 1920.0, 1000.0), area(0.0, 1000.0, 1920.0, 1000.0)];
+        let across = WindowBounds::Windowed(area(100.0, 900.0, 1000.0, 600.0));
+        let inside = WindowBounds::Windowed(area(100.0, 1100.0, 1000.0, 600.0));
+        assert_eq!(usable(across, &stacked), None);
+        assert_eq!(usable(inside, &stacked), Some((inside, 1)));
     }
 
     #[test]
@@ -199,7 +212,7 @@ mod tests {
         let ok = WindowBounds::Windowed(area(100.0, 100.0, 400.0, 300.0));
         let narrow = WindowBounds::Windowed(area(100.0, 100.0, 399.0, 300.0));
         let short = WindowBounds::Windowed(area(100.0, 100.0, 400.0, 299.0));
-        assert_eq!(usable(ok, &screens()), Some(ok));
+        assert_eq!(usable(ok, &screens()), Some((ok, 0)));
         assert_eq!(usable(narrow, &screens()), None);
         assert_eq!(usable(short, &screens()), None);
     }
@@ -214,7 +227,7 @@ mod tests {
     fn a_maximized_window_is_checked_by_its_restore_bounds() {
         let good = WindowBounds::Maximized(area(100.0, 100.0, 1280.0, 800.0));
         let gone = WindowBounds::Maximized(area(9000.0, 100.0, 1280.0, 800.0));
-        assert_eq!(usable(good, &screens()), Some(good));
+        assert_eq!(usable(good, &screens()), Some((good, 0)));
         assert_eq!(usable(gone, &screens()), None);
     }
 }
