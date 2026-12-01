@@ -3,7 +3,7 @@ use crate::repo_view::RepoView;
 use crate::keyboard::{Step, list_region, stepped};
 use gitcore::branch::{
     DeleteMode, StartPoint, checkout_local, checkout_remote, create, delete, remote_counterpart,
-    same_branch_name,
+    rename, same_branch_name,
 };
 use gitcore::log::Oid;
 use gitcore::refs::{RefKind, RefLabel};
@@ -57,6 +57,9 @@ pub struct BranchPanel {
     selected: Option<(RefKind, String)>,
     error: Option<String>,
     confirming_delete: Option<DeletePrompt>,
+    renaming: Option<String>,
+    rename: Option<Entity<InputState>>,
+    rename_subscription: Option<Subscription>,
     start: Option<Start>,
     name: Option<Entity<InputState>>,
     name_subscription: Option<Subscription>,
@@ -69,6 +72,9 @@ impl BranchPanel {
             selected: None,
             error: None,
             confirming_delete: None,
+            renaming: None,
+            rename: None,
+            rename_subscription: None,
             start: None,
             name: None,
             name_subscription: None,
@@ -78,6 +84,7 @@ impl BranchPanel {
     fn select(&mut self, kind: RefKind, name: String) {
         self.selected = Some((kind, name));
         self.confirming_delete = None;
+        self.renaming = None;
     }
 
     fn deletable_branch(&self) -> Option<&RefLabel> {
@@ -109,6 +116,28 @@ impl BranchPanel {
             }
         };
         self.confirming_delete = Some(prompt);
+        self.renaming = None;
+    }
+
+    fn ask_rename(&mut self, name: &str) {
+        if self.local_branch_exists(name) {
+            self.renaming = Some(name.to_owned());
+            self.confirming_delete = None;
+        }
+    }
+
+    fn cancel_rename(&mut self) {
+        self.renaming = None;
+    }
+
+    fn renaming(&self) -> Option<&str> {
+        self.renaming.as_deref()
+    }
+
+    fn local_branch_exists(&self, name: &str) -> bool {
+        self.entries.iter().any(|entry| {
+            matches!(entry, Entry::Branch(label) if label.kind == RefKind::Branch && label.name == name)
+        })
     }
 
     fn ask_again(&mut self, name: &str) {
@@ -166,6 +195,9 @@ impl BranchPanel {
         self.entries = entries(refs);
         if !self.can_delete() {
             self.confirming_delete = None;
+        }
+        if self.renaming.as_deref().is_some_and(|name| !self.local_branch_exists(name)) {
+            self.renaming = None;
         }
         let names = remote_branch_names(&self.entries);
         if let Some(DeletePrompt::Local { remote, .. }) = self.confirming_delete.as_mut()
@@ -363,6 +395,73 @@ impl RepoView {
         }
     }
 
+    pub fn start_rename(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(graph) = self.graph_mut() else {
+            return;
+        };
+        graph.branches.ask_rename(&name);
+        if graph.branches.renaming() != Some(name.as_str()) {
+            return;
+        }
+        if graph.branches.rename.is_none() {
+            let state = cx.new(|cx| InputState::new(window, cx).placeholder("New branch name"));
+            graph.branches.rename_subscription = Some(cx.subscribe_in(
+                &state,
+                window,
+                |this, _, event: &InputEvent, _, cx| match event {
+                    InputEvent::Change => cx.notify(),
+                    InputEvent::PressEnter { .. } => this.confirm_rename(cx),
+                    _ => {}
+                },
+            ));
+            graph.branches.rename = Some(state);
+        }
+        if let Some(state) = &graph.branches.rename {
+            state.update(cx, |state, cx| {
+                state.set_value(name, window, cx);
+                state.focus(window, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    pub fn cancel_rename(&mut self, cx: &mut Context<Self>) {
+        if let Some(graph) = self.graph_mut() {
+            graph.branches.cancel_rename();
+            cx.notify();
+        }
+    }
+
+    pub fn confirm_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(graph) = self.graph_mut() else {
+            return;
+        };
+        let (Some(from), Some(state)) = (graph.branches.renaming(), &graph.branches.rename) else {
+            return;
+        };
+        let (from, to) = (from.to_owned(), state.read(cx).value().trim().to_owned());
+        if graph.working.busy() || to.is_empty() {
+            return;
+        }
+        let location = graph.location.clone();
+        graph.branches.error = None;
+        let task = cx.background_executor().spawn(async move {
+            rename(&location, &from, &to).map_err(|error| error.to_string())
+        });
+        graph.working.action_task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| this.finish_rename(result, cx)).ok();
+        }));
+        cx.notify();
+    }
+
+    fn finish_rename(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+        if let (Ok(()), Some(graph)) = (&result, self.graph_mut()) {
+            graph.branches.cancel_rename();
+        }
+        self.finish_branch_command(result, cx);
+    }
+
     pub fn ask_delete(&mut self, cx: &mut Context<Self>) {
         if let Some(graph) = self.graph_mut() {
             graph.branches.ask_delete();
@@ -547,11 +646,7 @@ impl RepoView {
                                 this.checkout_selected(cx);
                             }
                         }))
-                        .context_menu(create_branch_here(
-                            cx.entity(),
-                            start_point(kind, &label.name),
-                            label.name.clone(),
-                        ))
+                        .context_menu(branch_row_menu(cx.entity(), kind, label.name.clone()))
                         .into_any_element()
                 }
             })
@@ -576,6 +671,25 @@ pub fn create_branch_here(
         menu.item(PopupMenuItem::new("Create branch here").on_click(move |_, window, cx| {
             let (point, label) = (point.clone(), label.clone());
             view.update(cx, |this, cx| this.start_branch_from(point, label, window, cx));
+        }))
+    }
+}
+
+fn branch_row_menu(
+    view: Entity<RepoView>,
+    kind: RefKind,
+    name: String,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    let create = create_branch_here(view.clone(), start_point(kind, &name), name.clone());
+    move |menu, window, cx| {
+        let menu = create(menu, window, cx);
+        if kind != RefKind::Branch {
+            return menu;
+        }
+        let (view, name) = (view.clone(), name.clone());
+        menu.item(PopupMenuItem::new("Rename").on_click(move |_, window, cx| {
+            let name = name.clone();
+            view.update(cx, |this, cx| this.start_rename(name, window, cx));
         }))
     }
 }
@@ -635,6 +749,11 @@ graph: &GraphState, cx: &mut Context<RepoView>) -> AnyElement {
         .as_ref()
         .is_some_and(|state| !state.read(cx).value().trim().is_empty());
     let can_create = name_typed && !busy;
+    let can_rename = !busy
+        && panel
+            .rename
+            .as_ref()
+            .is_some_and(|state| !state.read(cx).value().trim().is_empty());
     div()
         .flex()
         .flex_col()
@@ -674,8 +793,31 @@ graph: &GraphState, cx: &mut Context<RepoView>) -> AnyElement {
                 .text_color(danger)
                 .child(error)
         }))
-        .child(match panel.confirming_delete() {
-            Some(prompt) => div()
+        .child(match (panel.renaming(), panel.confirming_delete()) {
+            (Some(from), _) => div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(Label::new(format!("Rename {from}")))
+                .children(panel.rename.as_ref().map(Input::new))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            Button::new("confirm-rename")
+                                .label("Rename")
+                                .disabled(!can_rename)
+                                .on_click(cx.listener(|this, _, _, cx| this.confirm_rename(cx))),
+                        )
+                        .child(
+                            Button::new("cancel-rename")
+                                .label("Cancel")
+                                .on_click(cx.listener(|this, _, _, cx| this.cancel_rename(cx))),
+                        ),
+                )
+                .into_any_element(),
+            (None, Some(prompt)) => div()
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -701,7 +843,7 @@ graph: &GraphState, cx: &mut Context<RepoView>) -> AnyElement {
                         ),
                 )
                 .into_any_element(),
-            None => div()
+            (None, None) => div()
                 .flex()
                 .gap_2()
                 .child(
@@ -1102,6 +1244,96 @@ mod tests {
         panel.ask_delete();
 
         assert_eq!(panel.confirming_delete(), None);
+    }
+
+    #[test]
+    fn a_local_branch_can_be_renamed_the_current_one_included() {
+        let mut panel = panel_with_selection(RefKind::Branch, "topic");
+        assert_eq!(panel.renaming(), None);
+
+        panel.ask_rename("topic");
+        assert_eq!(panel.renaming(), Some("topic"));
+
+        panel.ask_rename("main");
+        assert_eq!(panel.renaming(), Some("main"));
+    }
+
+    #[test]
+    fn a_remote_branch_or_a_missing_name_cannot_be_renamed() {
+        let mut panel = panel_with_selection(RefKind::Branch, "topic");
+
+        panel.ask_rename("origin/topic");
+        assert_eq!(panel.renaming(), None);
+
+        panel.ask_rename("nope");
+        assert_eq!(panel.renaming(), None);
+    }
+
+    #[test]
+    fn a_rename_asks_for_a_branch_that_is_not_selected() {
+        let mut panel = panel_with_selection(RefKind::Branch, "topic");
+
+        panel.ask_rename("other");
+
+        assert_eq!(panel.renaming(), Some("other"));
+    }
+
+    #[test]
+    fn the_rename_box_and_the_delete_box_close_each_other() {
+        let mut panel = panel_with_selection(RefKind::Branch, "topic");
+
+        panel.ask_delete();
+        panel.ask_rename("topic");
+        assert_eq!(panel.renaming(), Some("topic"));
+        assert_eq!(panel.confirming_delete(), None);
+
+        panel.ask_delete();
+        assert_eq!(panel.renaming(), None);
+        assert!(panel.confirming_delete().is_some());
+    }
+
+    #[test]
+    fn cancel_and_selecting_a_branch_close_the_rename_box() {
+        let mut panel = panel_with_selection(RefKind::Branch, "topic");
+
+        panel.ask_rename("topic");
+        panel.cancel_rename();
+        assert_eq!(panel.renaming(), None);
+
+        panel.ask_rename("topic");
+        panel.select(RefKind::Branch, "other".to_owned());
+        assert_eq!(panel.renaming(), None);
+    }
+
+    #[test]
+    fn new_refs_close_the_rename_box_when_the_branch_is_gone_and_keep_it_when_it_stays() {
+        let mut panel = panel_with_selection(RefKind::Branch, "topic");
+        panel.ask_rename("topic");
+
+        panel.show_refs(&by_commit(vec![
+            label("main", RefKind::Branch, true),
+            label("topic", RefKind::Branch, false),
+        ]));
+        assert_eq!(panel.renaming(), Some("topic"));
+
+        panel.show_refs(&by_commit(vec![
+            label("main", RefKind::Branch, true),
+            label("topic2", RefKind::Branch, false),
+        ]));
+        assert_eq!(panel.renaming(), None);
+    }
+
+    #[test]
+    fn a_remote_branch_with_the_name_of_the_renamed_branch_does_not_keep_the_box() {
+        let mut panel = panel_with_selection(RefKind::Branch, "topic");
+        panel.ask_rename("topic");
+
+        panel.show_refs(&by_commit(vec![
+            label("main", RefKind::Branch, true),
+            label("topic", RefKind::RemoteBranch, false),
+        ]));
+
+        assert_eq!(panel.renaming(), None);
     }
 
     fn local_start(name: &str) -> StartPoint {

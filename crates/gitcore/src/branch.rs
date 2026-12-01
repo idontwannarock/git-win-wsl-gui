@@ -57,6 +57,10 @@ pub fn delete(location: &RepoLocation, name: &str, mode: DeleteMode) -> Result<(
     location.run_checked(&["branch", mode.flag(), "--", name]).map(drop)
 }
 
+pub fn rename(location: &RepoLocation, from: &str, to: &str) -> Result<(), CommandError> {
+    location.run_checked(&["branch", "-m", "--", from, to]).map(drop)
+}
+
 pub fn remote_counterpart(
     local: &str,
     upstream: Option<&str>,
@@ -306,6 +310,117 @@ mod tests {
         delete(&repo.location, "-Cmain", DeleteMode::IfMerged).unwrap();
 
         assert_eq!(branch_names(&repo.location), ["main"]);
+    }
+
+    #[test]
+    fn renaming_a_branch_that_is_not_current_changes_only_its_name() {
+        let repo = repo_with_one_commit();
+        repo.git(&["branch", "topic"]);
+
+        rename(&repo.location, "topic", "topic2").unwrap();
+
+        assert_eq!(branch_names(&repo.location), ["main", "topic2"]);
+        assert_eq!(current_branch(&repo.location), "main");
+        assert_eq!(head_oid(&repo.location, "topic2"), head_oid(&repo.location, "main"));
+    }
+
+    #[test]
+    fn renaming_the_current_branch_moves_head_with_it() {
+        let repo = repo_with_one_commit();
+
+        rename(&repo.location, "main", "trunk").unwrap();
+
+        assert_eq!(branch_names(&repo.location), ["trunk"]);
+        assert_eq!(current_branch(&repo.location), "trunk");
+    }
+
+    #[test]
+    fn renaming_to_a_name_that_exists_reports_the_git_error_and_changes_nothing() {
+        let repo = repo_with_one_commit();
+        repo.git(&["branch", "topic"]);
+
+        let error = rename(&repo.location, "topic", "main").unwrap_err();
+
+        assert!(error.to_string().contains("already exists"), "{error}");
+        assert_eq!(branch_names(&repo.location), ["main", "topic"]);
+    }
+
+    #[test]
+    fn renaming_to_a_name_that_git_rejects_changes_nothing() {
+        let repo = repo_with_one_commit();
+        repo.git(&["branch", "topic"]);
+
+        for name in ["a b", "-x", "a..b"] {
+            let error = rename(&repo.location, "topic", name).unwrap_err();
+            assert!(matches!(error, CommandError::Failed(_)), "{name}: {error:?}");
+        }
+
+        assert_eq!(branch_names(&repo.location), ["main", "topic"]);
+    }
+
+    #[test]
+    fn renaming_a_branch_whose_name_looks_like_an_option_reads_it_as_a_name() {
+        let repo = repo_with_one_commit();
+        repo.git(&["update-ref", "refs/heads/-Cmain", "HEAD"]);
+
+        rename(&repo.location, "-Cmain", "plain").unwrap();
+
+        assert_eq!(branch_names(&repo.location), ["main", "plain"]);
+    }
+
+    #[test]
+    fn renaming_a_missing_branch_reports_the_git_error() {
+        let repo = repo_with_one_commit();
+
+        let error = rename(&repo.location, "nope", "other").unwrap_err();
+
+        assert!(matches!(error, CommandError::Failed(_)), "{error:?}");
+        assert_eq!(branch_names(&repo.location), ["main"]);
+    }
+
+    #[test]
+    fn renaming_to_the_same_name_succeeds_and_changes_nothing() {
+        let repo = repo_with_one_commit();
+
+        rename(&repo.location, "main", "main").unwrap();
+
+        assert_eq!(branch_names(&repo.location), ["main"]);
+    }
+
+    #[test]
+    fn renaming_keeps_the_remote_branch_and_the_upstream() {
+        let (_origin, local) = clone_with_remote_branch();
+        checkout_remote(&local.location, "origin/feature").unwrap();
+
+        rename(&local.location, "feature", "renamed").unwrap();
+
+        let upstream = local
+            .location
+            .run_checked(&["rev-parse", "--abbrev-ref", "renamed@{upstream}"])
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&upstream).trim(), "origin/feature");
+        let refs = list_refs(&local.location).unwrap();
+        assert!(refs.iter().any(|label| label.name == "origin/feature"));
+        assert!(!refs.iter().any(|label| label.name == "feature"));
+    }
+
+    #[test]
+    fn renames_a_branch_inside_wsl() {
+        let Some(scratch) = crate::testutil::WslScratch::create() else {
+            return;
+        };
+        let location = RepoLocation::parse(&scratch.unc()).unwrap();
+        for args in [
+            ["init", "-q", "-b", "main"].as_slice(),
+            &["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "one"],
+        ] {
+            location.run_checked(args).unwrap();
+        }
+
+        rename(&location, "main", "trunk").unwrap();
+
+        assert_eq!(branch_names(&location), ["trunk"]);
+        assert_eq!(current_branch(&location), "trunk");
     }
 
     #[test]
