@@ -83,7 +83,7 @@ The system SHALL let the user delete a selected local branch that is not the cur
 
 For a local branch, the confirmation SHALL have a check box "Force (delete even if not merged)", off at the start. When the box is off, the system SHALL delete only a branch that Git considers fully merged. When the box is on, the system SHALL delete the branch even if it is not merged.
 
-For a local branch that has a remote branch, the confirmation SHALL also have a check box "Also delete the remote branch `<remote>/<name>`", off at the start, and the label SHALL name that remote branch. The remote branch of a local branch is its upstream when the upstream is a remote branch that exists. Otherwise it is the remote branch with the same name: the only one, or the one on `origin` when several remotes have one. When there is none, the box SHALL be absent. When the box is on, the system SHALL delete the local branch first, and SHALL delete the remote branch only when the local delete succeeded.
+For a local branch that has a remote branch, the confirmation SHALL also have a check box "Also delete the remote branch `<remote>/<name>`", off at the start, and the label SHALL name that remote branch. The remote branch of a local branch is its upstream when the upstream is a remote branch that exists. Otherwise it is the remote branch with the same name: the only one, or the one on `origin` when several remotes have one. When there is none, the box SHALL be absent. When the branch name of that remote branch (the part after the remote name) is not the name of the local branch, the label SHALL be bold and the confirmation SHALL show the red line "Its name is not `<local name>`." under the box. When the box is on, the system SHALL delete the local branch first, and SHALL delete the remote branch only when the local delete succeeded.
 
 For a remote branch, the confirmation SHALL say "Delete the remote branch `<remote>/<name>`?" and SHALL say that the delete changes the remote server. It SHALL have no force box. On confirm, the system SHALL run `git push <remote> --delete <name>`. The command SHALL NOT ask for a password at a terminal and SHALL show the message of Git when it fails.
 
@@ -118,6 +118,12 @@ For a remote branch, the confirmation SHALL say "Delete the remote branch `<remo
 #### Scenario: Remote box uses the same name
 - **WHEN** local `topic` has no upstream and only `origin/topic` exists with that name
 - **THEN** the box names `origin/topic`
+
+#### Scenario: Another name is marked
+- **WHEN** the user selects local `fix` whose upstream is `origin/main` and presses `Delete`
+- **THEN** the box names `origin/main` in bold and the red line "Its name is not `fix`." shows under it
+- **WHEN** the remote branch has the same name as the local branch
+- **THEN** the box has no bold label and no red line
 
 #### Scenario: Several remotes with the same name
 - **WHEN** local `topic` has no upstream, and `origin/topic` and `backup/topic` exist

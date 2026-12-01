@@ -21,6 +21,8 @@
 
 - [x] 5.3 Review fixes (design lens): `start_remote_delete` and `finish_remote_delete` lost the `local_deleted` flag; a remote delete always reloads the list and then shows its error, if any (checked by hand: a failed delete of a selected remote branch shows the Git error and the list stays the same). `can_delete` and `ask_delete` share `deletable_branch`. Declined: keeping only the tick in the prompt and deriving the remote branch at render time (the pruning in `show_refs` keeps the prompt from naming a branch that is gone, and not re-deriving is the safe direction); one parser for slash-named remotes (accepted in design D2). Correctness lens: nothing found.
 
+- [x] 5.4 Decision of the user after the review: keep the upstream rule, and mark a remote branch whose name differs (design D7). Tests: `same_branch_name` (same name; another name; `origin/a/topic` is not `topic`). Checked by hand: `fix` (upstream `origin/main`) shows the bold label and the red line "Its name is not fix."; `topic2` (upstream `origin/topic2`) shows neither.
+
 ## 6. Slice: documents and final checks (blocked by 5)
 
 - [x] 6.1 `README.md` note. `openspec/follow-ups.md`: 8.30 keeps only the rename.

@@ -31,6 +31,8 @@ Remote names with a `/` are rare. For them rule 2 finds nothing, which is the sa
 - Prompt state in the panel (pure): which selection can be deleted; the box appears with a counterpart and not without; ticking.
 - The wiring and the texts are checked by hand with the real exe on a temporary local repository and a bare remote (prove-it-works).
 
+**D7. A different name is marked, the rule stays.** The user kept "the upstream wins" after we showed that `git checkout -b fix origin/main` gives `fix` the upstream `origin/main`, so a tick on `fix` would delete `origin/main` from the server. The box is off at the start and names the branch. We add a mark: when the branch part of the remote branch differs from the local name (`same_branch_name`, one pure function that `remote_counterpart` also uses for its same-name rule), the label is bold and a red line says "Its name is not <local>." Alternative: color the label. Rejected: the check box ignores the text color of its parent, so only the bold weight reached the label; a separate red line shows. (minimize-reader-load: one rule, two uses)
+
 ## Risks / Trade-offs
 
 - The upstream field costs one more `for-each-ref` field for every refs read. It is cheap; no benchmark (decided earlier: no benchmarks).

@@ -3,6 +3,7 @@ use crate::repo_view::RepoView;
 use crate::keyboard::{Step, list_region, stepped};
 use gitcore::branch::{
     DeleteMode, StartPoint, checkout_local, checkout_remote, create, delete, remote_counterpart,
+    same_branch_name,
 };
 use gitcore::log::Oid;
 use gitcore::refs::{RefKind, RefLabel};
@@ -15,6 +16,7 @@ use gpui::{
 };
 use gpui_component::ActiveTheme;
 use gpui_component::Disableable;
+use gpui_component::StyledExt;
 use gpui_component::button::Button;
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -580,7 +582,7 @@ pub fn create_branch_here(
 
 fn delete_controls(prompt: &DeletePrompt, danger: Hsla, cx: &mut Context<RepoView>) -> Vec<AnyElement> {
     match prompt {
-        DeletePrompt::Local { mode, remote, .. } => {
+        DeletePrompt::Local { name, mode, remote } => {
             let mut controls = vec![
                 Checkbox::new("force-delete")
                     .label("Force (delete even if not merged)")
@@ -589,13 +591,25 @@ fn delete_controls(prompt: &DeletePrompt, danger: Hsla, cx: &mut Context<RepoVie
                     .into_any_element(),
             ];
             if let Some(remote) = remote {
+                let other_name = !same_branch_name(name, &remote.name);
                 controls.push(
                     Checkbox::new("also-delete-remote")
                         .label(format!("Also delete the remote branch {}", remote.name))
                         .checked(remote.ticked)
+                        .when(other_name, |checkbox| checkbox.font_semibold())
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_remote(cx)))
                         .into_any_element(),
                 );
+                if other_name {
+                    controls.push(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(danger)
+                            .child(format!("Its name is not {name}."))
+                            .into_any_element(),
+                    );
+                }
             }
             controls
         }

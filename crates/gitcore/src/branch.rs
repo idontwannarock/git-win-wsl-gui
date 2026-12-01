@@ -68,7 +68,7 @@ pub fn remote_counterpart(
     let same_name: Vec<&str> = remote_branches
         .iter()
         .copied()
-        .filter(|name| name.split_once('/').is_some_and(|(_, branch)| branch == local))
+        .filter(|name| same_branch_name(local, name))
         .collect();
     match same_name[..] {
         [only] => Some(only.to_owned()),
@@ -77,6 +77,10 @@ pub fn remote_counterpart(
             .find(|name| name.starts_with("origin/"))
             .map(str::to_owned),
     }
+}
+
+pub fn same_branch_name(local: &str, remote_branch: &str) -> bool {
+    remote_branch.split_once('/').is_some_and(|(_, branch)| branch == local)
 }
 
 #[cfg(test)]
@@ -510,5 +514,20 @@ mod tests {
     fn no_remote_branch_gives_none() {
         assert_eq!(remote_counterpart("topic", None, &[]), None);
         assert_eq!(remote_counterpart("topic", None, &["origin/main"]), None);
+    }
+
+    #[test]
+    fn a_remote_branch_has_the_same_name_when_only_the_remote_prefix_differs() {
+        assert!(same_branch_name("topic", "origin/topic"));
+        assert!(same_branch_name("topic", "backup/topic"));
+        assert!(same_branch_name("a/topic", "origin/a/topic"));
+    }
+
+    #[test]
+    fn a_remote_branch_with_another_branch_name_is_not_the_same() {
+        assert!(!same_branch_name("fix", "origin/main"));
+        assert!(!same_branch_name("topic", "origin/a/topic"));
+        assert!(!same_branch_name("topic", "topic"));
+        assert!(!same_branch_name("topic", "origin/topic2"));
     }
 }
