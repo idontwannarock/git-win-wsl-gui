@@ -64,6 +64,7 @@ The WSL tests use the distro `Ubuntu`. Set `GITCORE_WSL_DISTRO` to use another d
 | F2 | Rename the selected local branch (branch list) |
 | Insert | Create a branch at the current commit (branch list) |
 | Space | Stage or unstage the selected file (changes list) |
+| Delete | Discard the selected unstaged file, after a question (changes list, Unstaged) |
 
 The focused element has an accent-colored ring. Every v1 action works without a mouse, except the tab bar (see Tabs).
 
@@ -88,7 +89,9 @@ The app saves the position, the size, and the maximized state of the window in `
 
 ## Changes
 
-- **Discard**: select a file in the Unstaged list, press `Discard`, then press `Discard` again to confirm. A changed or deleted file goes back to the content of the index (`git restore --worktree`). An untracked file is deleted from disk (`git clean -f`). Staged changes of the same file stay. A discard cannot be undone. `Discard` is grey for a staged file, a conflicted file, and a file you added with `git add -N`.
+The file lists show no `Stage`, `Unstage`, or `Discard` button. Right-click a file row: an unstaged file has `Stage` and `Discard`, a staged file has `Unstage`. The item acts on the row under the pointer. `Stage all`, the commit message box, `Amend`, and `Commit` stay on screen.
+
+- **Discard**: right-click a file in the Unstaged list and choose `Discard` (or select it and press the `Delete` key), then press `Discard` again to confirm. A changed or deleted file goes back to the content of the index (`git restore --worktree`). An untracked file is deleted from disk (`git clean -f`). Staged changes of the same file stay. A discard cannot be undone. The item `Discard` is grey for a conflicted file and a file you added with `git add -N`.
 - **Discard all changes**: right-click the header "Unstaged" and choose `Discard all changes`. The question shows the number of files. It restores every changed or deleted tracked file to the content of the index. It keeps untracked files, staged changes, conflicted files, and files added with `git add -N`. The item is grey when no file can be restored. The paths go on the command line, so a work tree with thousands of changed files can pass the limit of the operating system; then the command fails and the app shows the error.
 - **Discard this hunk**: select an unstaged file, right-click a line of the diff, and choose `Discard this hunk`. The hunk is the block (`@@`) that holds that line. The app asks first, then reverses only that hunk with `git apply -R`. Other hunks and staged changes stay. The item is grey for a staged file, an untracked file, a binary file, and a line outside any hunk. If the file changed after the diff was drawn, Git refuses and the app shows its message. A discard cannot be undone. With `core.autocrlf=true`, a file that has LF line endings is rewritten with CRLF, and `git status` can list it as modified with an empty diff until the next `git add`.
 - **Discard selected lines**: select an unstaged file, select lines in the diff, right-click, and choose `Discard selected lines`. Press and drag on the line numbers, or hold `Shift` and press the up or down key. The selection may cross hunks. The app asks first, then reverses only the selected added and removed lines with `git apply -R`. Context lines, other lines, and staged changes stay. A selection on one side takes only the lines of that side: to bring back a removed line and drop its replacement, drag from the removed line to the added line. The item is grey when nothing is selected, when the selection has only context lines, and in the same cases as `Discard this hunk`. A discard cannot be undone. The `core.autocrlf` note of `Discard this hunk` applies here too.

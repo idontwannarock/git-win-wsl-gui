@@ -33,6 +33,33 @@ pub enum Side {
     Unstaged,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileAction {
+    Stage,
+    Unstage,
+    Discard,
+}
+
+impl FileAction {
+    fn label(self) -> &'static str {
+        match self {
+            FileAction::Stage => "Stage",
+            FileAction::Unstage => "Unstage",
+            FileAction::Discard => "Discard",
+        }
+    }
+}
+
+fn file_actions(side: Side, file: &WorkingFile, busy: bool) -> Vec<(FileAction, bool)> {
+    match side {
+        Side::Staged => vec![(FileAction::Unstage, !busy)],
+        Side::Unstaged => vec![
+            (FileAction::Stage, !busy),
+            (FileAction::Discard, !busy && file.can_discard()),
+        ],
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     History,
@@ -273,10 +300,6 @@ impl Working {
         Some((file.clone(), lines_patch(&self.patch_text, span)?))
     }
 
-    fn can_discard_selected(&self) -> bool {
-        !self.busy() && self.selected_unstaged().is_some_and(WorkingFile::can_discard)
-    }
-
     fn nav(&self, side: Side) -> &ListNav {
         match side {
             Side::Staged => &self.staged_nav,
@@ -460,9 +483,20 @@ impl RepoView {
         let Some(graph) = self.graph_mut() else {
             return;
         };
+        if graph.working.busy() {
+            return;
+        }
         let file = graph.working.selected_unstaged().cloned();
         graph.working.discard.ask(file.as_ref());
         cx.notify();
+    }
+
+    fn run_file_action(&mut self, side: Side, path: String, action: FileAction, cx: &mut Context<Self>) {
+        self.select_working(side, path, cx);
+        match action {
+            FileAction::Stage | FileAction::Unstage => self.toggle_selected(side, cx),
+            FileAction::Discard => self.ask_discard(cx),
+        }
     }
 
     pub fn cancel_discard(&mut self, cx: &mut Context<Self>) {
@@ -744,6 +778,7 @@ impl RepoView {
             return Vec::new();
         };
         let working = &graph.working;
+        let busy = working.busy();
         let selected_path = working
             .selected
             .as_ref()
@@ -760,10 +795,12 @@ impl RepoView {
                 let (name, folder) = name_and_folder(&file.path, file.renamed_from.as_deref());
                 let selected = (selected_path == Some(file.path.as_str())).then_some(selected_background);
                 let path = file.path.clone();
+                let menu = file_row_menu(cx.entity(), side, file.path.clone(), file_actions(side, file, busy));
                 file_row((id, index), badge(file.state, cx), name, folder, selected, muted)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_working(side, path.clone(), cx);
                     }))
+                    .context_menu(menu)
                     .into_any_element()
             })
             .collect()
@@ -788,6 +825,23 @@ fn discard_question(target: &DiscardTarget, unstaged: &[WorkingFile]) -> String 
             let noun = if count == 1 { "file" } else { "files" };
             format!("Discard changes to {count} {noun}?")
         }
+    }
+}
+
+fn file_row_menu(
+    view: Entity<RepoView>,
+    side: Side,
+    path: String,
+    actions: Vec<(FileAction, bool)>,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    move |menu, _, _| {
+        actions.iter().fold(menu, |menu, &(action, enabled)| {
+            let (view, path) = (view.clone(), path.clone());
+            menu.item(PopupMenuItem::new(action.label()).disabled(!enabled).on_click(move |_, _, cx| {
+                let path = path.clone();
+                view.update(cx, |this, cx| this.run_file_action(side, path, action, cx));
+            }))
+        })
     }
 }
 
@@ -887,6 +941,8 @@ fn group_list(side: Side, count: usize, nav: &ListNav, cx: &mut Context<RepoView
                 this.step_working(side, step, cx);
             } else if event.keystroke.key == "space" {
                 this.toggle_selected(side, cx);
+            } else if event.keystroke.key == "delete" && side == Side::Unstaged {
+                this.ask_discard(cx);
             }
         }))
         .child(
@@ -967,16 +1023,7 @@ pub fn changes_view(working: &Working, cx: &mut Context<RepoView>) -> AnyElement
                         .on_click(cx.listener(|this, _, window, cx| this.commit_staged(window, cx))),
                 ),
         );
-    let discard_button = Button::new("discard")
-        .label("Discard")
-        .disabled(!working.can_discard_selected())
-        .on_click(cx.listener(|this, _, _, cx| this.ask_discard(cx)));
-    let unstaged_actions = div()
-        .flex()
-        .gap_1()
-        .child(discard_button)
-        .child(stage_all_button)
-        .into_any_element();
+    let unstaged_actions = stage_all_button.into_any_element();
     let busy = working.busy();
     let lists = div()
         .flex()
@@ -1038,6 +1085,7 @@ pub fn changes_view(working: &Working, cx: &mut Context<RepoView>) -> AnyElement
 mod tests {
     use super::*;
     use gitcore::diff::WorktreeDiff;
+    use gitcore::status::ConflictKind;
 
     fn file(path: &str, state: FileState, diff: WorktreeDiff) -> WorkingFile {
         WorkingFile { path: path.to_owned(), renamed_from: None, state, diff }
@@ -1129,6 +1177,59 @@ mod tests {
 
     fn untracked() -> WorkingFile {
         file("new.txt", FileState::Untracked, WorktreeDiff::Untracked)
+    }
+
+    fn staged_file() -> WorkingFile {
+        file("a.txt", FileState::Changed(ChangeKind::Modified), WorktreeDiff::Staged)
+    }
+
+    #[test]
+    fn a_staged_row_offers_unstage_only() {
+        assert_eq!(file_actions(Side::Staged, &staged_file(), false), [(FileAction::Unstage, true)]);
+    }
+
+    #[test]
+    fn an_unstaged_row_offers_stage_and_discard() {
+        assert_eq!(
+            file_actions(Side::Unstaged, &modified(), false),
+            [(FileAction::Stage, true), (FileAction::Discard, true)]
+        );
+    }
+
+    #[test]
+    fn every_item_is_off_while_a_command_runs() {
+        assert_eq!(file_actions(Side::Staged, &staged_file(), true), [(FileAction::Unstage, false)]);
+        assert_eq!(
+            file_actions(Side::Unstaged, &modified(), true),
+            [(FileAction::Stage, false), (FileAction::Discard, false)]
+        );
+    }
+
+    #[test]
+    fn discard_is_on_for_a_modified_a_deleted_and_an_untracked_file() {
+        let deleted = file("a.txt", FileState::Changed(ChangeKind::Deleted), WorktreeDiff::Unstaged);
+        for candidate in [modified(), deleted, untracked()] {
+            let items = file_actions(Side::Unstaged, &candidate, false);
+            assert!(items.contains(&(FileAction::Discard, true)), "{candidate:?}");
+        }
+    }
+
+    #[test]
+    fn discard_is_off_for_a_conflicted_an_added_and_a_renamed_file_but_stage_stays_on() {
+        let conflicted = file(
+            "a.txt",
+            FileState::Conflicted(ConflictKind::BothModified),
+            WorktreeDiff::Unstaged,
+        );
+        let added = file("a.txt", FileState::Changed(ChangeKind::Added), WorktreeDiff::Unstaged);
+        let renamed = file("b.txt", FileState::Changed(ChangeKind::Renamed), WorktreeDiff::Unstaged);
+        for candidate in [conflicted, added, renamed] {
+            assert_eq!(
+                file_actions(Side::Unstaged, &candidate, false),
+                [(FileAction::Stage, true), (FileAction::Discard, false)],
+                "{candidate:?}"
+            );
+        }
     }
 
     #[test]
