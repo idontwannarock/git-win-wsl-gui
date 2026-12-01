@@ -14,12 +14,13 @@ mod tab_session;
 mod tab_title;
 mod theme;
 mod window_size;
+mod window_state;
 mod working;
 #[cfg(test)]
 mod patch_parse_tests;
 
 use gitcore::trace;
-use gpui::{App, AppContext, Bounds, WindowBounds, WindowOptions};
+use gpui::{App, AppContext, Bounds, Pixels, WindowBounds, WindowOptions};
 use gpui_component::Root;
 use shell::Shell;
 
@@ -52,13 +53,28 @@ fn main() {
         motion::follow_system(cx);
         theme::load_fonts(cx);
         theme::apply(cx);
-        let window_bounds = cx.primary_display().map(|display| {
-            let visible = display.visible_bounds();
-            let fitted = window_size::default_size(visible.size);
-            WindowBounds::Windowed(Bounds::centered_at(visible.center(), fitted))
-        });
-        let options = WindowOptions { window_bounds, ..WindowOptions::default() };
+        let displays = cx.displays();
+        let screens: Vec<Bounds<Pixels>> =
+            displays.iter().map(|display| display.visible_bounds()).collect();
+        let (window_bounds, display_id) = match window_state::load()
+            .and_then(|saved| window_state::usable(saved, &screens))
+        {
+            Some((window, index)) => (Some(window), Some(displays[index].id())),
+            None => {
+                let centered = cx.primary_display().map(|display| {
+                    let visible = display.visible_bounds();
+                    let fitted = window_size::default_size(visible.size);
+                    WindowBounds::Windowed(Bounds::centered_at(visible.center(), fitted))
+                });
+                (centered, None)
+            }
+        };
+        let options = WindowOptions { window_bounds, display_id, ..WindowOptions::default() };
         cx.open_window(options, |window, cx| {
+            window.on_window_should_close(cx, |window, _cx| {
+                window_state::save(&window.window_bounds());
+                true
+            });
             let shell = cx.new(|cx| Shell::new(window, cx));
             shell.update(cx, |shell, cx| shell.restore(window, cx));
             if let Some(path) = initial_path {

@@ -76,6 +76,13 @@ Each tab holds one repository. Press `+` to open a repository in a new tab. Clic
 
 The tab bar works with the mouse only. Keyboard shortcuts for tabs are not available yet.
 
+## Window
+
+The app saves the position, the size, and the maximized state of the window in `%LOCALAPPDATA%\git-win-wsl-gui\window.txt` when you close the window. The next start opens the window the same way. A maximized window keeps its normal size for the restore button.
+
+- A first start, a damaged file, or a saved window that is not usable gives the default window: centered, 1280 x 800 pixels or 90 percent of the screen. A window is not usable when it is smaller than 400 x 300 pixels, or when its top middle or its center is outside the screen (for example, you unplugged a monitor). A window closed on a second monitor opens on that monitor.
+- The app saves only when you close the window. A crash or a kill from the task manager keeps the previous saved window.
+
 ## Changes
 
 - **Discard**: select a file in the Unstaged list, press `Discard`, then press `Discard` again to confirm. A changed or deleted file goes back to the content of the index (`git restore --worktree`). An untracked file is deleted from disk (`git clean -f`). Staged changes of the same file stay. A discard cannot be undone. `Discard` is grey for a staged file, a conflicted file, and a file you added with `git add -N`.
