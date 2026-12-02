@@ -8,6 +8,7 @@ use gpui_component::ActiveTheme;
 use gpui_component::Disableable;
 use gpui_component::button::Button;
 
+const NOTE_LINE_HEIGHT: f32 = 20.0;
 const NOTE_MAX_HEIGHT: f32 = 120.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -124,21 +125,21 @@ pub fn sync_buttons(graph: &GraphState, cx: &mut Context<RepoView>) -> Div {
         )
 }
 
-pub fn sync_note_line(graph: &GraphState, cx: &mut Context<RepoView>) -> Option<impl IntoElement> {
-    let note = graph.sync_note.as_ref()?;
+pub fn sync_note_line(graph: &GraphState, cx: &mut Context<RepoView>) -> impl IntoElement {
+    let note = graph.sync_note.as_ref();
     let color = match note {
-        SyncNote::Failed(_) => cx.theme().danger,
+        Some(SyncNote::Failed(_)) => cx.theme().danger,
         _ => cx.theme().muted_foreground,
     };
-    Some(
-        div()
-            .id("sync-note")
-            .max_h(px(NOTE_MAX_HEIGHT))
-            .overflow_y_scroll()
-            .text_xs()
-            .text_color(color)
-            .child(note.text()),
-    )
+    div()
+        .id("sync-note")
+        .flex_none()
+        .min_h(px(NOTE_LINE_HEIGHT))
+        .max_h(px(NOTE_MAX_HEIGHT))
+        .overflow_y_scroll()
+        .text_xs()
+        .text_color(color)
+        .child(note.map(SyncNote::text).unwrap_or_default())
 }
 
 #[cfg(test)]

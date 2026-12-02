@@ -119,6 +119,7 @@ The buttons **Fetch**, **Pull**, and **Push** are at the top right of a reposito
 - **Push** runs `git push`. A branch with no upstream goes to the remote `origin`, and the app sets that branch as its upstream. A push that the remote refuses shows the message of Git. The app never forces a push.
 - `Pull ↓2` means the branch is 2 commits behind its upstream. `Push ↑1` means it is 1 commit ahead. The numbers change after a fetch.
 - While a command runs, the three buttons are grey, and staging, commit, and checkout wait.
+- The result ("Fetched", "Pushed", or the message of Git) shows in one line at the bottom of the window. The line is always there, so a short result moves nothing. A long error makes the line taller, up to 120 px, and it scrolls above that.
 - A command never asks for a password at a terminal. It fails with the message of Git. A credential helper that has its own window (Git Credential Manager) still works. For SSH, load the key into `ssh-agent` first.
 
 ## Large repositories
