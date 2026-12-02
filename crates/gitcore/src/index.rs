@@ -5,23 +5,25 @@ use crate::status::WorkingFile;
 
 fn run_on_paths(
     location: &RepoLocation,
-    command: &str,
+    command: &[&str],
     paths: &[&str],
 ) -> Result<(), CommandError> {
     if paths.is_empty() {
         return Ok(());
     }
-    let mut args = vec!["--literal-pathspecs", command, "--"];
+    let mut args = vec!["--literal-pathspecs"];
+    args.extend_from_slice(command);
+    args.push("--");
     args.extend_from_slice(paths);
     location.run_checked(&args).map(drop)
 }
 
 pub fn stage(location: &RepoLocation, paths: &[&str]) -> Result<(), CommandError> {
-    run_on_paths(location, "add", paths)
+    run_on_paths(location, &["add"], paths)
 }
 
 pub fn unstage(location: &RepoLocation, paths: &[&str]) -> Result<(), CommandError> {
-    run_on_paths(location, "reset", paths)
+    run_on_paths(location, &["reset"], paths)
 }
 
 pub fn discard(location: &RepoLocation, file: &WorkingFile) -> Result<(), CommandError> {
@@ -44,7 +46,16 @@ pub fn discard_all(location: &RepoLocation, files: &[WorkingFile]) -> Result<(),
         .filter(|file| file.can_restore())
         .map(|file| file.path.as_str())
         .collect();
-    run_on_paths(location, "restore", &paths)
+    run_on_paths(location, &["restore"], &paths)
+}
+
+pub fn remove_untracked(location: &RepoLocation, files: &[WorkingFile]) -> Result<(), CommandError> {
+    let paths: Vec<&str> = files
+        .iter()
+        .filter(|file| file.is_removable_untracked())
+        .map(|file| file.path.as_str())
+        .collect();
+    run_on_paths(location, &["clean", "-f"], &paths)
 }
 
 pub fn stage_all(location: &RepoLocation) -> Result<(), CommandError> {
@@ -538,6 +549,63 @@ mod tests {
         assert_eq!(content(&repo, "-dash.txt"), "dash\n");
         assert_eq!(content(&repo, "fresh.txt"), "new\n");
         assert_eq!(unstaged(&repo), ["fresh.txt"]);
+    }
+
+    #[test]
+    fn removing_untracked_files_deletes_every_untracked_file_and_keeps_the_rest() {
+        let repo = TempRepo::new();
+        repo.write(".gitignore", "*.log\n");
+        repo.write("a.txt", "a\n");
+        repo.commit("first");
+        repo.write("a.txt", "edited\n");
+        repo.write("added.txt", "added\n");
+        repo.git(&["add", "added.txt"]);
+        repo.write("fresh.txt", "new\n");
+        repo.write("sub dir/新檔.txt", "new\n");
+        repo.write("-dash.txt", "dash\n");
+        repo.write("[x].txt", "bracket\n");
+        repo.write("keep.log", "ignored\n");
+
+        remove_untracked(&repo.location, &all_unstaged(&repo)).unwrap();
+
+        for gone in ["fresh.txt", "sub dir/新檔.txt", "-dash.txt", "[x].txt"] {
+            assert!(!repo.dir.path().join(gone).exists(), "{gone}");
+        }
+        assert_eq!(content(&repo, "a.txt"), "edited\n");
+        assert_eq!(content(&repo, "added.txt"), "added\n");
+        assert_eq!(content(&repo, "keep.log"), "ignored\n");
+        assert_eq!(unstaged(&repo), ["a.txt"]);
+        assert_eq!(staged(&repo), ["added.txt"]);
+    }
+
+    #[test]
+    fn removing_untracked_files_leaves_a_folder_that_holds_another_repository() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", "a\n");
+        repo.commit("first");
+        let nested = repo.dir.path().join("vendor");
+        std::fs::create_dir_all(&nested).unwrap();
+        repo.location.run_checked(&["-C", "vendor", "init", "-q"]).unwrap();
+        std::fs::write(nested.join("v.txt"), "v\n").unwrap();
+        repo.write("fresh.txt", "new\n");
+
+        remove_untracked(&repo.location, &all_unstaged(&repo)).unwrap();
+
+        assert!(!repo.dir.path().join("fresh.txt").exists());
+        assert!(nested.join("v.txt").exists());
+    }
+
+    #[test]
+    fn removing_untracked_files_with_no_untracked_file_changes_nothing() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", "a\n");
+        repo.commit("first");
+        repo.write("a.txt", "edited\n");
+
+        remove_untracked(&repo.location, &all_unstaged(&repo)).unwrap();
+        remove_untracked(&repo.location, &[]).unwrap();
+
+        assert_eq!(content(&repo, "a.txt"), "edited\n");
     }
 
     #[test]

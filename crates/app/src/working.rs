@@ -4,7 +4,9 @@ use crate::keyboard::{ListNav, Step, list_region, stepped};
 use gitcore::diff::worktree_file_patch;
 use gitcore::exec::CommandError;
 use gitcore::hunk::{LineSpan, PatchSide, discard_patch, hunk_at, hunk_patch, lines_patch};
-use gitcore::index::{amend, commit, discard, discard_all, last_message, stage, stage_all, unstage};
+use gitcore::index::{
+    amend, commit, discard, discard_all, last_message, remove_untracked, stage, stage_all, unstage,
+};
 use gitcore::runner::RepoLocation;
 use gitcore::status::{
     Branch, ChangeKind, FileState, Groups, Status, StatusError, WorkingFile, read_status,
@@ -111,6 +113,7 @@ enum PatchPart {
 enum DiscardTarget {
     File(String),
     All,
+    Untracked,
     Patch { part: PatchPart, path: String, patch: String },
 }
 
@@ -120,6 +123,10 @@ struct DiscardPrompt(Option<DiscardTarget>);
 
 fn restorable(unstaged: &[WorkingFile]) -> usize {
     unstaged.iter().filter(|file| file.can_restore()).count()
+}
+
+fn untracked_count(unstaged: &[WorkingFile]) -> usize {
+    unstaged.iter().filter(|file| file.is_removable_untracked()).count()
 }
 
 impl DiscardPrompt {
@@ -139,6 +146,12 @@ impl DiscardPrompt {
     fn ask_all(&mut self, unstaged: &[WorkingFile]) {
         if restorable(unstaged) > 0 {
             self.0 = Some(DiscardTarget::All);
+        }
+    }
+
+    fn ask_untracked(&mut self, unstaged: &[WorkingFile]) {
+        if untracked_count(unstaged) > 0 {
+            self.0 = Some(DiscardTarget::Untracked);
         }
     }
 
@@ -163,6 +176,7 @@ impl DiscardPrompt {
                 unstaged.iter().any(|file| file.path == *path && file.can_restore())
             }
             Some(DiscardTarget::All) => restorable(unstaged) > 0,
+            Some(DiscardTarget::Untracked) => untracked_count(unstaged) > 0,
             None => false,
         };
         if !still_there {
@@ -530,6 +544,10 @@ impl RepoView {
                 let files = files.to_vec();
                 self.run_index_action(move |location| discard_all(location, &files), cx);
             }
+            Some(DiscardTarget::Untracked) => {
+                let files = files.to_vec();
+                self.run_index_action(move |location| remove_untracked(location, &files), cx);
+            }
             None => {}
         }
     }
@@ -577,6 +595,15 @@ impl RepoView {
         };
         let unstaged = graph.working.list(Side::Unstaged).to_vec();
         graph.working.discard.ask_all(&unstaged);
+        cx.notify();
+    }
+
+    pub fn ask_remove_untracked(&mut self, cx: &mut Context<Self>) {
+        let Some(graph) = self.graph_mut() else {
+            return;
+        };
+        let unstaged = graph.working.list(Side::Unstaged).to_vec();
+        graph.working.discard.ask_untracked(&unstaged);
         cx.notify();
     }
 
@@ -825,6 +852,11 @@ fn discard_question(target: &DiscardTarget, unstaged: &[WorkingFile]) -> String 
             let noun = if count == 1 { "file" } else { "files" };
             format!("Discard changes to {count} {noun}?")
         }
+        DiscardTarget::Untracked => {
+            let count = untracked_count(unstaged);
+            let noun = if count == 1 { "file" } else { "files" };
+            format!("Remove {count} untracked {noun}?")
+        }
     }
 }
 
@@ -845,17 +877,25 @@ fn file_row_menu(
     }
 }
 
-fn discard_all_menu(
+fn unstaged_header_menu(
     view: Entity<RepoView>,
-    enabled: bool,
+    can_restore: bool,
+    can_remove: bool,
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
     move |menu, _, _| {
-        let view = view.clone();
+        let (restore_view, remove_view) = (view.clone(), view.clone());
         menu.item(
             PopupMenuItem::new("Discard all changes")
-                .disabled(!enabled)
+                .disabled(!can_restore)
                 .on_click(move |_, _, cx| {
-                    view.update(cx, |this, cx| this.ask_discard_all(cx));
+                    restore_view.update(cx, |this, cx| this.ask_discard_all(cx));
+                }),
+        )
+        .item(
+            PopupMenuItem::new("Remove all untracked files")
+                .disabled(!can_remove)
+                .on_click(move |_, _, cx| {
+                    remove_view.update(cx, |this, cx| this.ask_remove_untracked(cx));
                 }),
         )
     }
@@ -890,7 +930,19 @@ fn discard_diff_menu(
     }
 }
 
-fn discard_prompt(question: String, busy: bool, cx: &mut Context<RepoView>) -> impl IntoElement {
+fn discard_confirm_label(target: &DiscardTarget) -> &'static str {
+    match target {
+        DiscardTarget::Untracked => "Remove",
+        DiscardTarget::File(_) | DiscardTarget::All | DiscardTarget::Patch { .. } => "Discard",
+    }
+}
+
+fn discard_prompt(
+    question: String,
+    confirm: &'static str,
+    busy: bool,
+    cx: &mut Context<RepoView>,
+) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
@@ -904,7 +956,7 @@ fn discard_prompt(question: String, busy: bool, cx: &mut Context<RepoView>) -> i
                 .child(
                     Button::new("confirm-discard")
                         .danger()
-                        .label("Discard")
+                        .label(confirm)
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| this.confirm_discard(cx))),
                 )
@@ -1043,9 +1095,10 @@ pub fn changes_view(working: &Working, cx: &mut Context<RepoView>) -> AnyElement
         .child(
             group_header(format!("Unstaged ({})", groups.unstaged.len()), Some(unstaged_actions))
                 .id("unstaged-header")
-                .context_menu(discard_all_menu(
+                .context_menu(unstaged_header_menu(
                     cx.entity(),
                     !busy && restorable(&groups.unstaged) > 0,
+                    !busy && untracked_count(&groups.unstaged) > 0,
                 )),
         )
         .child(
@@ -1058,7 +1111,10 @@ pub fn changes_view(working: &Working, cx: &mut Context<RepoView>) -> AnyElement
             working
                 .discard
                 .target()
-                .map(|target| discard_prompt(discard_question(target, &groups.unstaged), busy, cx)),
+                .map(|target| {
+                    let question = discard_question(target, &groups.unstaged);
+                    discard_prompt(question, discard_confirm_label(target), busy, cx)
+                }),
         )
         .child(commit_box);
     div()
@@ -1270,6 +1326,81 @@ mod tests {
 
         prompt.ask(Some(&modified()));
         assert_eq!(prompt.target(), Some(&DiscardTarget::File("a.txt".to_owned())));
+    }
+
+    #[test]
+    fn removing_untracked_files_is_asked_only_when_an_untracked_file_exists() {
+        let mut prompt = DiscardPrompt::default();
+
+        prompt.ask_untracked(&[]);
+        assert_eq!(prompt.target(), None);
+
+        prompt.ask_untracked(&[modified()]);
+        assert_eq!(prompt.target(), None);
+
+        prompt.ask_untracked(&[modified(), untracked()]);
+        assert_eq!(prompt.target(), Some(&DiscardTarget::Untracked));
+
+        prompt.cancel();
+        assert_eq!(prompt.target(), None);
+    }
+
+    #[test]
+    fn a_remove_untracked_question_ends_when_no_untracked_file_is_left() {
+        let mut prompt = DiscardPrompt::default();
+        prompt.ask_untracked(&[untracked()]);
+
+        prompt.keep_if_discardable(&[modified(), untracked()]);
+        assert_eq!(prompt.target(), Some(&DiscardTarget::Untracked));
+
+        prompt.keep_if_discardable(&[modified()]);
+        assert_eq!(prompt.target(), None);
+    }
+
+    #[test]
+    fn the_remove_untracked_question_counts_only_untracked_files() {
+        let other = file("b.txt", FileState::Untracked, WorktreeDiff::Untracked);
+
+        assert_eq!(
+            discard_question(&DiscardTarget::Untracked, &[modified(), untracked()]),
+            "Remove 1 untracked file?"
+        );
+        assert_eq!(
+            discard_question(&DiscardTarget::Untracked, &[modified(), untracked(), other]),
+            "Remove 2 untracked files?"
+        );
+    }
+
+    #[test]
+    fn a_folder_that_holds_another_repository_is_not_counted_as_an_untracked_file() {
+        let nested = file("vendor/", FileState::Untracked, WorktreeDiff::Untracked);
+
+        let mut prompt = DiscardPrompt::default();
+        prompt.ask_untracked(std::slice::from_ref(&nested));
+        assert_eq!(prompt.target(), None);
+
+        assert_eq!(
+            discard_question(&DiscardTarget::Untracked, &[nested, untracked()]),
+            "Remove 1 untracked file?"
+        );
+    }
+
+    #[test]
+    fn the_confirm_button_says_remove_for_untracked_files_and_discard_for_the_rest() {
+        assert_eq!(discard_confirm_label(&DiscardTarget::Untracked), "Remove");
+        assert_eq!(discard_confirm_label(&DiscardTarget::All), "Discard");
+        assert_eq!(discard_confirm_label(&DiscardTarget::File("a.txt".to_owned())), "Discard");
+    }
+
+    #[test]
+    fn the_newest_question_replaces_a_remove_untracked_question() {
+        let mut prompt = DiscardPrompt::default();
+        prompt.ask_untracked(&[untracked()]);
+        prompt.ask_all(&[modified()]);
+        assert_eq!(prompt.target(), Some(&DiscardTarget::All));
+
+        prompt.ask_untracked(&[untracked()]);
+        assert_eq!(prompt.target(), Some(&DiscardTarget::Untracked));
     }
 
     fn at(line: usize) -> DiffLinePosition {
