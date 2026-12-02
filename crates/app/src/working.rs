@@ -1103,18 +1103,20 @@ pub fn changes_view(working: &Working, cx: &mut Context<RepoView>) -> AnyElement
         )
         .child(
             div()
+                .flex()
+                .flex_col()
                 .flex_1()
-                .min_h_0()
-                .child(group_list(Side::Unstaged, groups.unstaged.len(), working.nav(Side::Unstaged), cx)),
-        )
-        .children(
-            working
-                .discard
-                .target()
-                .map(|target| {
+                .gap_1()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(group_list(Side::Unstaged, groups.unstaged.len(), working.nav(Side::Unstaged), cx)),
+                )
+                .children(working.discard.target().map(|target| {
                     let question = discard_question(target, &groups.unstaged);
                     discard_prompt(question, discard_confirm_label(target), busy, cx)
-                }),
+                })),
         )
         .child(commit_box);
     div()

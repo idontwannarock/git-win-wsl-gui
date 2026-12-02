@@ -35,5 +35,5 @@ Open work found while building `v1-core` (archived in `openspec/changes/archive/
 - [x] 8.31 Done in `untracked-bulk-remove`: the Unstaged header menu has `Remove all untracked files`. Done in other changes: `Discard` (one file), `Discard all changes` (right-click the Unstaged header), `Discard this hunk` (`discard-hunk`), and `Discard selected lines` (right-click the diff, `discard-lines`).
 - [ ] 8.32 Undo a discard. Today a discard cannot be undone, and only the confirmation step guards it.
 - [ ] 8.33 Warn before an amend of a commit that is already pushed. Today the next push is refused and the app never forces a push.
-- [ ] 8.34 The confirmation of a discard (and of a branch delete) moves the lists when it appears. Reserve the space or show it in a fixed place. Same cause as 8.26.
+- [x] 8.34 Done in `confirm-no-shift`: the discard question shows inside the area of the Unstaged list, so nothing moves. The branch panel never moved its rows. Open: the error line of a failed commit still shrinks both lists (same cause).
 - [x] 8.35 Done in `branch-menu` and `file-menu`: Checkout, Delete, Rename, the name input, Stage, Unstage, and Discard are menu items (right-click a row) and keys (`Insert` `Delete` `F2` `Enter` `Space`), not resident buttons. Open from the user's rule (keep panels clean): the commit message box in the Changes tab stays resident for now.
