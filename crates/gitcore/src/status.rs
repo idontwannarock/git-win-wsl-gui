@@ -78,8 +78,12 @@ impl WorkingFile {
         paths
     }
 
+    pub fn is_untracked(&self) -> bool {
+        self.diff == WorktreeDiff::Untracked
+    }
+
     pub fn can_restore(&self) -> bool {
-        self.can_discard() && self.diff != WorktreeDiff::Untracked
+        self.can_discard() && !self.is_untracked()
     }
 
     pub fn can_discard(&self) -> bool {
