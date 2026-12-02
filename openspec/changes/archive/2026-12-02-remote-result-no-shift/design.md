@@ -10,9 +10,9 @@ Elements above the line do not move when the line appears. The toolbar, the tabs
 
 ### D2. Reserve one line at all times
 
-Only moving the line to the bottom was not enough. The first hand check showed that the "Unstaged" header moved up by 12 px and the commit box by 24 px when "Fetched" appeared, because the main area got shorter. The line now always has `min_h` of one line (20 px, `NOTE_LINE_HEIGHT`), also when there is no note. The pixel compare of two screenshots (before and after `Fetch`) showed no change between the rows y=119 and y=803; only the button state and the line text changed.
+Only moving the line to the bottom was not enough. The first hand check showed that the "Unstaged" header moved up by 12 px and the commit box by 24 px when "Fetched" appeared, because the main area got shorter. The line now always shows text, also when there is no note: an empty note shows a no-break space (`EMPTY_NOTE`), so the font sets the height of one line. (The first fix used a fixed `min_h` of 20 px; the design lens found it brittle, see tasks 3.1.) The pixel compare of two screenshots (before and after `Fetch`) showed no change between the rows y=119 and y=803; only the button state and the line text changed.
 
-Cost: 20 px of empty space at the bottom of every repository view. Alternatives not chosen:
+Cost: one line (about 20 px) plus the 4 px gap of the flex column, so about 24 px of empty space at the bottom of every repository view. Alternatives not chosen:
 - Show the line only when it has text: it moves the main area every time (the failed first try).
 - Put the line in the toolbar: a Git error has many lines and would be cut.
 - Overlay the line on the main area: it would cover the commit box in the Changes tab.
@@ -27,4 +27,4 @@ The rule is a layout rule of gpui elements (as in `confirm-no-shift`). The check
 
 ## Risks
 
-- `NOTE_LINE_HEIGHT` is a number that must be at least the line height of `text_xs`. A theme with a larger font would make one line taller than the reserved height, and the layout would move by the difference.
+- The reserved height is the line height of the font, so a larger font keeps the rule. A single no-break space must produce a line of full height; the hand check (pixel compare before and after `Fetch`) showed that it does in gpui.

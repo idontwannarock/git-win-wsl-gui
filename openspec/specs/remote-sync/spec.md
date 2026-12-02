@@ -2,7 +2,9 @@
 
 ## Purpose
 Fetch, pull, and push from the UI, with a busy state and no terminal prompt.
+
 ## Requirements
+
 ### Requirement: Fetch
 The system SHALL fetch every remote of the repository, and SHALL remove remote-tracking branches that no longer exist on the remote. After a successful fetch, the system SHALL reload the branch list and the history.
 
@@ -72,4 +74,3 @@ The system SHALL show the result line of a remote command ("Fetching...", "Fetch
 #### Scenario: A Git error
 - **WHEN** a remote command fails with a message of several lines
 - **THEN** the line shows the whole message in the error color, grows up to 120 px, and scrolls above that
-

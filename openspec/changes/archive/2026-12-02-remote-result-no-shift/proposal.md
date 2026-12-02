@@ -4,7 +4,7 @@ Follow-up 8.26. The result line of a remote command ("Fetching...", "Fetched", "
 
 ## What Changes
 
-- The result line moves to the bottom of the repository view, below the main area. It always takes one line of height (20 px), also when it has no text. A short result ("Fetching...", "Fetched", "Pulled", "Pushed") therefore moves nothing.
+- The result line moves to the bottom of the repository view, below the main area. It always takes one line of height, also when it has no text (the empty line holds a no-break space, so the font sets the height). A short result ("Fetching...", "Fetched", "Pulled", "Pushed") therefore moves nothing.
 - A Git error can have many lines. It grows the line up to 120 px, and it scrolls above that. Only an error moves the bottom of the main area, because the line is below the main area and takes height from it.
 
 Not in this change: a way to hide the line, and a different place for errors (a dialog or the toolbar).

@@ -8,7 +8,7 @@ use gpui_component::ActiveTheme;
 use gpui_component::Disableable;
 use gpui_component::button::Button;
 
-const NOTE_LINE_HEIGHT: f32 = 20.0;
+const EMPTY_NOTE: &str = "\u{00a0}";
 const NOTE_MAX_HEIGHT: f32 = 120.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -134,12 +134,11 @@ pub fn sync_note_line(graph: &GraphState, cx: &mut Context<RepoView>) -> impl In
     div()
         .id("sync-note")
         .flex_none()
-        .min_h(px(NOTE_LINE_HEIGHT))
         .max_h(px(NOTE_MAX_HEIGHT))
         .overflow_y_scroll()
         .text_xs()
         .text_color(color)
-        .child(note.map(SyncNote::text).unwrap_or_default())
+        .child(note.map_or_else(|| EMPTY_NOTE.to_owned(), SyncNote::text))
 }
 
 #[cfg(test)]
