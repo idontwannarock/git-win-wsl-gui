@@ -421,7 +421,6 @@ impl RepoView {
                     .child(tabs)
                     .child(sync_buttons(graph, cx)),
             )
-            .children(sync_note_line(graph, cx))
             .child(
                 div()
                     .flex()
@@ -439,6 +438,7 @@ impl RepoView {
                             .child(body),
                     ),
             )
+            .child(sync_note_line(graph, cx))
             .into_any_element()
     }
 }
