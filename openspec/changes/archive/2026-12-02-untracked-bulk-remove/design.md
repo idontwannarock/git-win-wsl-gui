@@ -14,7 +14,7 @@ Cost: the paths go on the command line, as in `discard_all`. A work tree with th
 
 Empty folders stay. Git does not list an empty folder, and `git clean -f` with file paths does not remove folders.
 
-A folder that holds another Git repository shows as one untracked entry. `git clean -f` refuses it, and the app shows the message of Git. This is acceptable: the refusal protects the nested repository.
+A folder that holds another Git repository shows as one untracked entry, with a path that ends in `/`. `git clean -f` does not fail on it: it skips the folder and exits 0 (checked by hand), so the app would show no error and the entry would stay. `WorkingFile::is_removable_untracked` is false for such an entry. `remove_untracked` and the count of the question skip it.
 
 ### D2. One new target, one new menu item
 

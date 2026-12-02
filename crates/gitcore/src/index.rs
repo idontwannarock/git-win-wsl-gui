@@ -52,7 +52,7 @@ pub fn discard_all(location: &RepoLocation, files: &[WorkingFile]) -> Result<(),
 pub fn remove_untracked(location: &RepoLocation, files: &[WorkingFile]) -> Result<(), CommandError> {
     let paths: Vec<&str> = files
         .iter()
-        .filter(|file| file.is_untracked())
+        .filter(|file| file.is_removable_untracked())
         .map(|file| file.path.as_str())
         .collect();
     run_on_paths(location, &["clean", "-f"], &paths)
@@ -576,6 +576,23 @@ mod tests {
         assert_eq!(content(&repo, "keep.log"), "ignored\n");
         assert_eq!(unstaged(&repo), ["a.txt"]);
         assert_eq!(staged(&repo), ["added.txt"]);
+    }
+
+    #[test]
+    fn removing_untracked_files_leaves_a_folder_that_holds_another_repository() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", "a\n");
+        repo.commit("first");
+        let nested = repo.dir.path().join("vendor");
+        std::fs::create_dir_all(&nested).unwrap();
+        repo.location.run_checked(&["-C", "vendor", "init", "-q"]).unwrap();
+        std::fs::write(nested.join("v.txt"), "v\n").unwrap();
+        repo.write("fresh.txt", "new\n");
+
+        remove_untracked(&repo.location, &all_unstaged(&repo)).unwrap();
+
+        assert!(!repo.dir.path().join("fresh.txt").exists());
+        assert!(nested.join("v.txt").exists());
     }
 
     #[test]

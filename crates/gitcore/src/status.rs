@@ -82,6 +82,10 @@ impl WorkingFile {
         self.diff == WorktreeDiff::Untracked
     }
 
+    pub fn is_removable_untracked(&self) -> bool {
+        self.is_untracked() && !self.path.ends_with('/')
+    }
+
     pub fn can_restore(&self) -> bool {
         self.can_discard() && !self.is_untracked()
     }

@@ -239,7 +239,7 @@ The system SHALL let the user discard the selected lines of the diff of an unsta
 - **THEN** the system shows the git error text and the file is unchanged
 
 ### Requirement: Remove all untracked files
-The system SHALL let the user delete all untracked files with one item `Remove all untracked files` in the right-click menu of the Unstaged group header. The system SHALL ask for confirmation, and the question SHALL show the number of untracked files. The system SHALL delete only the untracked files that the Unstaged list shows. The system SHALL keep tracked files, staged changes, ignored files, and empty folders. The confirm button of the question SHALL read `Remove`. The system SHALL disable the item while a command runs and when the Unstaged list has no untracked file. When Git refuses, the system SHALL show the git error.
+The system SHALL let the user delete all untracked files with one item `Remove all untracked files` in the right-click menu of the Unstaged group header. The system SHALL ask for confirmation, and the question SHALL show the number of untracked files. The system SHALL delete only the untracked files that the Unstaged list shows. The system SHALL keep tracked files, staged changes, ignored files, and empty folders. The confirm button of the question SHALL read `Remove`. The system SHALL disable the item while a command runs and when the Unstaged list has no untracked file. The system SHALL keep a folder that holds another Git repository and SHALL NOT count it. When Git fails, the system SHALL show the git error.
 
 #### Scenario: Remove all
 - **WHEN** the work tree has 2 untracked files and a modified tracked file, the user right-clicks the Unstaged header, chooses `Remove all untracked files`, and confirms

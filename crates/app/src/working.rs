@@ -126,7 +126,7 @@ fn restorable(unstaged: &[WorkingFile]) -> usize {
 }
 
 fn untracked_count(unstaged: &[WorkingFile]) -> usize {
-    unstaged.iter().filter(|file| file.is_untracked()).count()
+    unstaged.iter().filter(|file| file.is_removable_untracked()).count()
 }
 
 impl DiscardPrompt {
@@ -933,7 +933,7 @@ fn discard_diff_menu(
 fn discard_confirm_label(target: &DiscardTarget) -> &'static str {
     match target {
         DiscardTarget::Untracked => "Remove",
-        _ => "Discard",
+        DiscardTarget::File(_) | DiscardTarget::All | DiscardTarget::Patch { .. } => "Discard",
     }
 }
 
@@ -1368,6 +1368,20 @@ mod tests {
         assert_eq!(
             discard_question(&DiscardTarget::Untracked, &[modified(), untracked(), other]),
             "Remove 2 untracked files?"
+        );
+    }
+
+    #[test]
+    fn a_folder_that_holds_another_repository_is_not_counted_as_an_untracked_file() {
+        let nested = file("vendor/", FileState::Untracked, WorktreeDiff::Untracked);
+
+        let mut prompt = DiscardPrompt::default();
+        prompt.ask_untracked(std::slice::from_ref(&nested));
+        assert_eq!(prompt.target(), None);
+
+        assert_eq!(
+            discard_question(&DiscardTarget::Untracked, &[nested, untracked()]),
+            "Remove 1 untracked file?"
         );
     }
 
