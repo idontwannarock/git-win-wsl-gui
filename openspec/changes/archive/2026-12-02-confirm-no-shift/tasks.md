@@ -7,3 +7,8 @@
 
 - [x] 2.1 `openspec/follow-ups.md`: 8.34 done. No README change (no user-facing text changes).
 - [x] 2.2 Run `cargo test` (empty `GIT_CONFIG_GLOBAL`), `cargo clippy -- -D warnings`, `cargo build --release`, `openspec validate --specs`. Result: 153 app tests and 312 gitcore tests passed, clippy was clean, the release build passed with `--locked`.
+
+## 3. Review fixes
+
+- [x] 3.1 Correctness and design lenses (same finding): the question is `flex_none` inside a `flex_1 min_h_0` container, so in a low window the buttons draw over the commit box. Reproduced by hand at a window height of 400 px (and not at 520 px). Fixed: the container has no `min_h_0` (design D3). By hand after the fix: at 400 px the buttons stay clear of the commit box and can be clicked; at the normal size the "Unstaged" header and the rows stay at the same place before and after the question.
+- Lenses not run: failure-handling, tests, security, comments, conventions.

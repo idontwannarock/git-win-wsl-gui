@@ -1106,7 +1106,6 @@ pub fn changes_view(working: &Working, cx: &mut Context<RepoView>) -> AnyElement
                 .flex()
                 .flex_col()
                 .flex_1()
-                .min_h_0()
                 .gap_1()
                 .child(
                     div()

@@ -18,6 +18,11 @@ Principle: minimize-reader-load (one container owns its list and its question; n
 
 The change is a layout rule in gpui elements. No pure function holds it, and a test of the element tree would test the implementation. The check is by hand: the y position of the "Unstaged" header and of the first row, before and after the question shows.
 
+### D3. The Unstaged container has no `min_h_0`
+
+The question is `flex_none`. With `min_h_0` on its container, a window that is low enough (400 px high in the hand check) makes the container shorter than the question, and the buttons draw over the commit box. Without `min_h_0`, the container keeps at least the height of its content that cannot shrink, which is the question. The list inside keeps `min_h_0` and shrinks to zero first.
+
 ## Risks
 
 - A long list loses the height of the question; the rows at the bottom scroll out of view while the question shows. This is the cost of D1 and is acceptable.
+- In a very low window, the question pushes the "Unstaged" header up, because the Staged list shrinks to zero. This is acceptable; an overlap of the buttons is not (D3).
