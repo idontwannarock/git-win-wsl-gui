@@ -66,7 +66,8 @@ working.discard = none
 ```
 
 - `name = none` removes the key of that action.
-- `enabled` takes only `true` or `false`. Any other value: the line is ignored and the keymap stays on.
+- `enabled` takes only `true` or `false`, in any letter case (so does `none`). Any other value: the line is ignored and the keymap stays on.
+- An ignored line has no effect. With several lines for one action, the last good line wins.
 - The app strips a leading BOM. A file that is not valid UTF-8 (for example UTF-16 from PowerShell 5) counts as unreadable: the app logs it and uses the default keymap.
 
 ### D4. A bad line (confirmed; details from the reviews)

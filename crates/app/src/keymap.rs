@@ -11,10 +11,10 @@ pub enum Region {
     UnstagedList,
 }
 
-struct Row {
-    name: &'static str,
-    key: &'static str,
-    regions: &'static [Region],
+pub struct Row {
+    pub name: &'static str,
+    pub key: &'static str,
+    pub regions: &'static [Region],
 }
 
 const ALL_LISTS: &[Region] = &[
@@ -46,11 +46,10 @@ const NAMED_KEYS: &[&str] = &[
     "f9", "f10", "f11", "f12",
 ];
 
-#[derive(Clone, Debug)]
 pub struct Binding {
-    pub name: &'static str,
+    pub row: &'static Row,
     pub key: Option<String>,
-    pub regions: &'static [Region],
+    edited: bool,
 }
 
 pub struct Keymap {
@@ -83,61 +82,60 @@ fn normalized(text: &str) -> Option<String> {
     Some(sorted.join("-"))
 }
 
-fn shares_group(first: &[Region], second: &[Region]) -> bool {
+fn overlaps(first: &[Region], second: &[Region]) -> bool {
     first.contains(&Region::Window)
         || second.contains(&Region::Window)
         || first.iter().any(|region| second.contains(region))
 }
 
-fn clashing(bindings: &[Binding]) -> Vec<(usize, usize)> {
-    let mut pairs = Vec::new();
+fn clashing(bindings: &[Binding]) -> Vec<usize> {
+    let mut involved = Vec::new();
     for (first, one) in bindings.iter().enumerate() {
         for (second, other) in bindings.iter().enumerate().skip(first + 1) {
-            if one.key.is_some() && one.key == other.key && shares_group(one.regions, other.regions) {
-                pairs.push((first, second));
+            if one.key.is_some() && one.key == other.key && overlaps(one.row.regions, other.row.regions) {
+                involved.extend([first, second]);
             }
         }
     }
-    pairs
+    involved.sort_unstable();
+    involved.dedup();
+    involved
 }
 
 impl Keymap {
-    fn revert_clashes(&mut self, changed: &mut Vec<usize>) {
+    fn revert_clashes(&mut self) {
         loop {
-            let mut reverting: Vec<usize> = clashing(&self.bindings)
+            let reverting: Vec<usize> = clashing(&self.bindings)
                 .into_iter()
-                .flat_map(|(first, second)| [first, second])
-                .filter(|index| changed.contains(index))
+                .filter(|index| self.bindings[*index].edited)
                 .collect();
-            reverting.sort_unstable();
-            reverting.dedup();
             if reverting.is_empty() {
                 return;
             }
             for index in reverting {
                 let binding = &mut self.bindings[index];
-                let key = binding.key.take().unwrap_or_default();
                 self.problems.push(format!(
-                    "{} = {key} clashes with another action; the default key {} stays",
-                    binding.name, TABLE[index].key
+                    "{} = {} clashes with another action; the default key {} stays",
+                    binding.row.name,
+                    binding.key.as_deref().unwrap_or_default(),
+                    binding.row.key
                 ));
-                binding.key = Some(TABLE[index].key.to_owned());
-                changed.retain(|other| *other != index);
+                binding.key = Some(binding.row.key.to_owned());
+                binding.edited = false;
             }
         }
     }
 }
 
-pub fn decode(text: &str) -> Keymap {
+fn decode(text: &str) -> Keymap {
     let mut keymap = Keymap {
         enabled: true,
         bindings: TABLE
             .iter()
-            .map(|row| Binding { name: row.name, key: Some(row.key.to_owned()), regions: row.regions })
+            .map(|row| Binding { row, key: Some(row.key.to_owned()), edited: false })
             .collect(),
         problems: Vec::new(),
     };
-    let mut changed = Vec::new();
     for line in text.trim_start_matches('\u{feff}').lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -149,18 +147,18 @@ pub fn decode(text: &str) -> Keymap {
         };
         let (name, value) = (name.trim(), value.trim());
         if name == "enabled" {
-            match value {
+            match value.to_ascii_lowercase().as_str() {
                 "true" => keymap.enabled = true,
                 "false" => keymap.enabled = false,
                 _ => keymap.problems.push(format!("enabled = {value}: use true or false")),
             }
             continue;
         }
-        let Some(index) = keymap.bindings.iter().position(|binding| binding.name == name) else {
+        let Some(binding) = keymap.bindings.iter_mut().find(|binding| binding.row.name == name) else {
             keymap.problems.push(format!("unknown action {name}"));
             continue;
         };
-        let key = if value == "none" {
+        let key = if value.eq_ignore_ascii_case("none") {
             None
         } else if let Some(key) = normalized(value) {
             Some(key)
@@ -168,25 +166,25 @@ pub fn decode(text: &str) -> Keymap {
             keymap.problems.push(format!("{name} = {value}: unknown key"));
             continue;
         };
-        keymap.bindings[index].key = key;
-        if !changed.contains(&index) {
-            changed.push(index);
-        }
+        binding.key = key;
+        binding.edited = true;
     }
-    keymap.revert_clashes(&mut changed);
+    keymap.revert_clashes();
     keymap
 }
 
-pub fn decode_bytes(bytes: &[u8]) -> Keymap {
+fn defaults_with(problem: String) -> Keymap {
+    let mut keymap = decode("");
+    keymap.problems.push(problem);
+    keymap
+}
+
+fn decode_bytes(bytes: &[u8]) -> Keymap {
     match std::str::from_utf8(bytes) {
         Ok(text) => decode(text),
-        Err(error) => {
-            let mut keymap = decode("");
-            keymap
-                .problems
-                .push(format!("keymap.txt is not valid UTF-8 ({error}); the default keymap is used"));
-            keymap
-        }
+        Err(error) => defaults_with(format!(
+            "keymap.txt is not valid UTF-8 ({error}); the default keymap is used"
+        )),
     }
 }
 
@@ -202,11 +200,7 @@ pub fn load() -> Keymap {
     match std::fs::read(path) {
         Ok(bytes) => decode_bytes(&bytes),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => decode(""),
-        Err(error) => {
-            let mut keymap = decode("");
-            keymap.problems.push(format!("cannot read keymap.txt: {error}; the default keymap is used"));
-            keymap
-        }
+        Err(error) => defaults_with(format!("cannot read keymap.txt: {error}; the default keymap is used")),
     }
 }
 
@@ -224,7 +218,7 @@ mod tests {
     use super::*;
 
     fn key(keymap: &Keymap, name: &str) -> Option<String> {
-        keymap.bindings.iter().find(|binding| binding.name == name).and_then(|binding| binding.key.clone())
+        keymap.bindings.iter().find(|binding| binding.row.name == name).and_then(|binding| binding.key.clone())
     }
 
     fn mentions(keymap: &Keymap, word: &str) -> bool {
@@ -249,7 +243,7 @@ mod tests {
         assert!(clashing(&keymap.bindings).is_empty());
         for binding in &keymap.bindings {
             let key = binding.key.as_deref().unwrap();
-            assert_eq!(normalized(key).as_deref(), Some(key), "{}", binding.name);
+            assert_eq!(normalized(key).as_deref(), Some(key), "{}", binding.row.name);
         }
     }
 
@@ -263,26 +257,26 @@ mod tests {
     }
 
     #[test]
-    fn none_removes_the_key_of_an_action() {
-        let keymap = decode("working.discard = none");
+    fn none_removes_the_key_of_an_action_in_any_letter_case() {
+        for value in ["none", "None", "NONE"] {
+            let keymap = decode(&format!("working.discard = {value}"));
 
-        assert_eq!(key(&keymap, "working.discard"), None);
-        assert_eq!(key(&keymap, "branch.delete").as_deref(), Some("delete"));
-        assert!(keymap.problems.is_empty());
+            assert_eq!(key(&keymap, "working.discard"), None, "{value}");
+            assert_eq!(key(&keymap, "branch.delete").as_deref(), Some("delete"), "{value}");
+            assert!(keymap.problems.is_empty(), "{value}");
+        }
     }
 
     #[test]
-    fn enabled_takes_only_true_or_false() {
+    fn enabled_takes_only_true_or_false_in_any_letter_case() {
         assert!(!decode("enabled = false").enabled);
-        assert!(decode("enabled = true").enabled);
+        assert!(!decode("enabled = False").enabled);
+        assert!(decode("enabled = TRUE").enabled);
 
         let keymap = decode("enabled = flase");
         assert!(keymap.enabled);
-        assert!(mentions(&keymap, "flase"));
-
-        let keymap = decode("enabled = False");
-        assert!(keymap.enabled);
         assert_eq!(keymap.problems.len(), 1);
+        assert!(mentions(&keymap, "flase"));
     }
 
     #[test]
@@ -354,6 +348,17 @@ mod tests {
     }
 
     #[test]
+    fn an_ignored_line_has_no_effect_and_the_last_good_line_of_an_action_wins() {
+        let keymap = decode("branch.rename = f3\nbranch.rename = entr");
+        assert_eq!(key(&keymap, "branch.rename").as_deref(), Some("f3"));
+        assert_eq!(keymap.problems.len(), 1);
+
+        let keymap = decode("branch.rename = f3\nbranch.rename = f4");
+        assert_eq!(key(&keymap, "branch.rename").as_deref(), Some("f4"));
+        assert!(keymap.problems.is_empty());
+    }
+
+    #[test]
     fn two_lines_with_one_key_in_two_spellings_are_both_ignored() {
         let keymap = decode("branch.create = ctrl-shift-x\nbranch.rename = shift-ctrl-x");
 
@@ -404,10 +409,13 @@ mod tests {
     }
 
     #[test]
-    fn a_reverted_line_does_not_leave_a_clash_behind() {
+    fn a_revert_that_makes_a_new_clash_reverts_that_line_too() {
         let keymap = decode("branch.rename = f3\nbranch.checkout = f3\nbranch.delete = f2");
 
         assert!(clashing(&keymap.bindings).is_empty());
         assert_eq!(key(&keymap, "branch.rename").as_deref(), Some("f2"));
+        assert_eq!(key(&keymap, "branch.checkout").as_deref(), Some("enter"));
+        assert_eq!(key(&keymap, "branch.delete").as_deref(), Some("delete"));
+        assert_eq!(keymap.problems.len(), 3);
     }
 }
