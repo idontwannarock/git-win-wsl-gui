@@ -1,5 +1,5 @@
 use gitcore::trace;
-use gpui::{App, KeyBinding, KeyBindingContextPredicate, actions};
+use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, actions};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -30,21 +30,21 @@ pub enum Region {
 }
 
 impl Region {
-    pub fn context(self) -> Option<&'static str> {
+    pub fn context(self) -> &'static str {
         match self {
-            Self::Window => None,
-            Self::BranchList => Some("BranchList"),
-            Self::HistoryList => Some("HistoryList"),
-            Self::FilesList => Some("FilesList"),
-            Self::StagedList => Some("StagedList"),
-            Self::UnstagedList => Some("UnstagedList"),
+            Self::Window => "Window",
+            Self::BranchList => "BranchList",
+            Self::HistoryList => "HistoryList",
+            Self::FilesList => "FilesList",
+            Self::StagedList => "StagedList",
+            Self::UnstagedList => "UnstagedList",
         }
     }
 }
 
 pub struct Row {
     pub name: &'static str,
-    pub action: &'static str,
+    pub action: fn() -> Box<dyn Action>,
     pub key: &'static str,
     pub regions: &'static [Region],
 }
@@ -59,43 +59,43 @@ const ALL_LISTS: &[Region] = &[
 const CHANGE_LISTS: &[Region] = &[Region::StagedList, Region::UnstagedList];
 
 const TABLE: &[Row] = &[
-    Row { name: "focus.next", action: "keymap::FocusNext", key: "tab", regions: &[Region::Window] },
+    Row { name: "focus.next", action: || Box::new(FocusNext), key: "tab", regions: &[Region::Window] },
     Row {
         name: "focus.previous",
-        action: "keymap::FocusPrevious",
+        action: || Box::new(FocusPrevious),
         key: "shift-tab",
         regions: &[Region::Window],
     },
-    Row { name: "list.previous", action: "keymap::ListPrevious", key: "up", regions: ALL_LISTS },
-    Row { name: "list.next", action: "keymap::ListNext", key: "down", regions: ALL_LISTS },
+    Row { name: "list.previous", action: || Box::new(ListPrevious), key: "up", regions: ALL_LISTS },
+    Row { name: "list.next", action: || Box::new(ListNext), key: "down", regions: ALL_LISTS },
     Row {
         name: "branch.checkout",
-        action: "keymap::BranchCheckout",
+        action: || Box::new(BranchCheckout),
         key: "enter",
         regions: &[Region::BranchList],
     },
     Row {
         name: "branch.delete",
-        action: "keymap::BranchDelete",
+        action: || Box::new(BranchDelete),
         key: "delete",
         regions: &[Region::BranchList],
     },
     Row {
         name: "branch.rename",
-        action: "keymap::BranchRename",
+        action: || Box::new(BranchRename),
         key: "f2",
         regions: &[Region::BranchList],
     },
     Row {
         name: "branch.create",
-        action: "keymap::BranchCreate",
+        action: || Box::new(BranchCreate),
         key: "insert",
         regions: &[Region::BranchList],
     },
-    Row { name: "working.toggle", action: "keymap::WorkingToggle", key: "space", regions: CHANGE_LISTS },
+    Row { name: "working.toggle", action: || Box::new(WorkingToggle), key: "space", regions: CHANGE_LISTS },
     Row {
         name: "working.discard",
-        action: "keymap::WorkingDiscard",
+        action: || Box::new(WorkingDiscard),
         key: "delete",
         regions: &[Region::UnstagedList],
     },
@@ -266,15 +266,14 @@ pub fn load() -> Keymap {
     }
 }
 
-fn key_binding(action: &str, key: &str, region: Region, cx: &App) -> Result<KeyBinding, String> {
-    let action = cx.build_action(action, None).map_err(|error| error.to_string())?;
-    let context = match region.context() {
-        Some(name) => {
-            Some(Rc::new(KeyBindingContextPredicate::parse(name).map_err(|error| error.to_string())?))
-        }
-        None => None,
+fn key_binding(row: &Row, key: &str, region: Region, cx: &App) -> Result<KeyBinding, String> {
+    let context = match region {
+        Region::Window => None,
+        _ => Some(Rc::new(
+            KeyBindingContextPredicate::parse(region.context()).map_err(|error| error.to_string())?,
+        )),
     };
-    KeyBinding::load(key, action, context, false, None, cx).map_err(|error| error.to_string())
+    KeyBinding::load(key, (row.action)(), context, false, None, cx).map_err(|error| error.to_string())
 }
 
 pub fn key_bindings(keymap: &Keymap, cx: &App) -> Vec<KeyBinding> {
@@ -287,7 +286,7 @@ pub fn key_bindings(keymap: &Keymap, cx: &App) -> Vec<KeyBinding> {
             continue;
         };
         for region in binding.row.regions {
-            match key_binding(binding.row.action, key, *region, cx) {
+            match key_binding(binding.row, key, *region, cx) {
                 Ok(bound) => bindings.push(bound),
                 Err(reason) => trace::record(|| {
                     format!("keymap: cannot bind {} = {key} in {region:?}: {reason}", binding.row.name)
@@ -320,27 +319,22 @@ mod tests {
     }
 
     #[test]
-    fn every_action_of_the_table_is_registered_with_gpui() {
-        let registered: Vec<&str> =
-            gpui::generate_list_of_all_registered_actions().map(|data| data.name).collect();
-
-        for row in TABLE {
-            assert!(registered.contains(&row.action), "{} is not registered", row.action);
-        }
-    }
-
-    #[test]
-    fn every_region_has_a_context_that_gpui_parses_and_the_window_has_none() {
-        assert_eq!(Region::Window.context(), None);
-        for region in [
+    fn every_region_has_its_own_context_that_gpui_parses() {
+        let regions = [
+            Region::Window,
             Region::BranchList,
             Region::HistoryList,
             Region::FilesList,
             Region::StagedList,
             Region::UnstagedList,
-        ] {
-            let name = region.context().unwrap();
-            assert!(gpui::KeyBindingContextPredicate::parse(name).is_ok(), "{name}");
+        ];
+
+        for (index, region) in regions.iter().enumerate() {
+            assert!(KeyBindingContextPredicate::parse(region.context()).is_ok(), "{region:?}");
+            assert!(
+                regions[index + 1..].iter().all(|other| other.context() != region.context()),
+                "{region:?}"
+            );
         }
     }
 

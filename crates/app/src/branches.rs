@@ -1,7 +1,9 @@
 use crate::graph::GraphState;
 use crate::repo_view::RepoView;
 use crate::keyboard::{Step, list_region, stepped};
-use crate::keymap::{BranchCheckout, BranchCreate, BranchDelete, BranchRename, ListNext, ListPrevious};
+use crate::keymap::{
+    BranchCheckout, BranchCreate, BranchDelete, BranchRename, ListNext, ListPrevious, Region,
+};
 use gitcore::branch::{
     DeleteMode, StartPoint, checkout_local, checkout_remote, create, delete, remote_counterpart,
     rename, same_branch_name,
@@ -908,7 +910,7 @@ graph: &GraphState, cx: &mut Context<RepoView>) -> AnyElement {
             list_region("branches-region", &graph.branches_nav.focus, cx.theme().ring)
                 .flex_1()
                 .min_h_0()
-                .key_context("BranchList")
+                .key_context(Region::BranchList.context())
                 .on_action(cx.listener(|this, _: &ListPrevious, _, cx| this.step_branch(Step::Previous, cx)))
                 .on_action(cx.listener(|this, _: &ListNext, _, cx| this.step_branch(Step::Next, cx)))
                 .on_action(cx.listener(|this, _: &BranchCheckout, _, cx| this.checkout_selected(cx)))
