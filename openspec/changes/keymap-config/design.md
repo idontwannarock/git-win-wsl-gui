@@ -43,7 +43,7 @@ Each action is a gpui action (`actions!`). Each region sets a `key_context`: `Br
 | `working.toggle` | `space` | `StagedList`, `UnstagedList` |
 | `working.discard` | `delete` | `UnstagedList` |
 
-A row holds a function that builds its gpui action (a type, so a wrong action is a compile error), and a region has one context name (`Region::context`) that the table and the UI code both use. One name changes the key in every region of its row; a key for only one list is not possible (accepted: the simpler file, and the shared `Step` code stays). The three new actions (`working.discard_all`, `working.remove_untracked`, `branch.create_here`) get their rows in slice 3. The regions use `on_action` and no longer read key strings (principle: model-the-domain).
+A row holds a function that builds its gpui action (a type, so a wrong action is a compile error), and a region has one context name (`Region::context`) that the table and the UI code both use. A binding matches the exact key with the exact modifiers: `Shift+Down` or `Ctrl+Space` in a list does nothing now, where the old `on_key_down` code read only the key name and took them too (accepted: a modifier was never a promised key, and a user can bind `shift-down` to an action in `keymap.txt`). One name changes the key in every region of its row; a key for only one list is not possible (accepted: the simpler file, and the shared `Step` code stays). The three new actions (`working.discard_all`, `working.remove_untracked`, `branch.create_here`) get their rows in slice 3. The regions use `on_action` and no longer read key strings (principle: model-the-domain).
 
 ### D2. What "keymap off" turns off (confirmed; answers from the reviews)
 

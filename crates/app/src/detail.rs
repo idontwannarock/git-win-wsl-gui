@@ -1,11 +1,12 @@
 use crate::repo_view::{RepoView, format_time};
 use crate::keyboard::{ListNav, Step, list_region};
+use crate::keymap::{ListNext, ListPrevious, Region};
 use crate::theme::MONO;
 use gitcore::changes::FileChange;
 use gitcore::log::Commit;
 use gpui::{
     AnyElement, Context, Div, ElementId, Entity, Hsla, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Stateful, StatefulInteractiveElement, Styled, Task, div,
+    ParentElement, Stateful, StatefulInteractiveElement, Styled, Task, div,
     prelude::FluentBuilder, px, uniform_list,
 };
 use gpui_component::ActiveTheme;
@@ -154,11 +155,9 @@ pub fn detail_view(detail: &Detail, nav: &ListNav, cx: &mut Context<RepoView>) -
         Load::Ready(list) if list.is_empty() => Label::new("No file changes").into_any_element(),
         Load::Ready(list) => list_region("files-region", &nav.focus, cx.theme().ring)
             .size_full()
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if let Some(step) = Step::from_key(&event.keystroke.key) {
-                    this.step_file(step, cx);
-                }
-            }))
+            .key_context(Region::FilesList.context())
+            .on_action(cx.listener(|this, _: &ListPrevious, _, cx| this.step_file(Step::Previous, cx)))
+            .on_action(cx.listener(|this, _: &ListNext, _, cx| this.step_file(Step::Next, cx)))
             .child(
                 uniform_list(
                     "files",
