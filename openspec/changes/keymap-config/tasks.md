@@ -19,7 +19,7 @@
 
 ## 4. Slice: the switch (blocked by 2)
 
-- [ ] 4.1 `enabled = false` registers no key of the keymap. Try to unbind the navigation keys of the `Diff` context. Check by hand: the mouse does everything, the text inputs keep their editing keys, and test the two library claims of design D2 (`Enter` and `Space` on a focused button; the keys of the `Diff` context). Write the results in the design and the README.
+- [x] 4.1 `enabled = false` registers no key of the table and unbinds the navigation keys of the `Diff` context with `NoAction`; the `Tab` and `Shift+Tab` of the library `Root` are unbound with the keymap on or off (found by hand: `Tab` still worked with the keymap off). Red: `cannot find function library_unbindings` (3 errors), after the first version with `diff_unbindings` had passed its own test; green: 181 app tests passed, clippy clean. 3 tests on a real `gpui::Keymap`: keymap off, keymap on, and the own `Tab` binding still the only match. By hand: the Diff and `Tab` results and the text editing of design D2. Results written in design D2. The README text is task 5.1. Not checked by hand: `Enter` and `Space` on a focused button with the keymap off (design D2 says why); `Shift+Tab`.
 
 ## 5. Slice: documents and final checks (blocked by 3, 4)
 

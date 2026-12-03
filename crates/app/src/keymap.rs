@@ -1,5 +1,5 @@
 use gitcore::trace;
-use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, actions};
+use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, NoAction, actions};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -297,11 +297,27 @@ fn key_binding(row: &Row, key: &str, region: Region, cx: &App) -> Result<KeyBind
     KeyBinding::load(key, (row.action)(), context, false, None, cx).map_err(|error| error.to_string())
 }
 
-pub fn key_bindings(keymap: &Keymap, cx: &App) -> Vec<KeyBinding> {
-    if !keymap.enabled {
-        return Vec::new();
+const ROOT_FOCUS: [&str; 2] = ["tab", "shift-tab"];
+const DIFF_NAVIGATION: [&str; 10] =
+    ["up", "down", "left", "right", "pageup", "pagedown", "home", "end", "shift-up", "shift-down"];
+
+fn unbound(context: &str, keys: &[&'static str]) -> impl Iterator<Item = KeyBinding> {
+    keys.iter().map(|key| KeyBinding::new(key, NoAction, Some(context))).collect::<Vec<_>>().into_iter()
+}
+
+fn library_unbindings(keymap_enabled: bool) -> Vec<KeyBinding> {
+    let mut bindings: Vec<KeyBinding> = unbound("Root", &ROOT_FOCUS).collect();
+    if !keymap_enabled {
+        bindings.extend(unbound("Diff", &DIFF_NAVIGATION));
     }
-    let mut bindings = Vec::new();
+    bindings
+}
+
+pub fn key_bindings(keymap: &Keymap, cx: &App) -> Vec<KeyBinding> {
+    let mut bindings = library_unbindings(keymap.enabled);
+    if !keymap.enabled {
+        return bindings;
+    }
     for binding in &keymap.bindings {
         let Some(key) = &binding.key else {
             continue;
@@ -368,6 +384,64 @@ mod tests {
         assert_eq!(key(&keymap, "branch.rename").as_deref(), Some("f2"));
         assert_eq!(key(&keymap, "focus.next").as_deref(), Some("tab"));
         assert_eq!(key(&keymap, "working.discard").as_deref(), Some("delete"));
+    }
+
+    actions!(keymap_test, [LibraryScroll]);
+
+    const DIFF_KEYS: [&str; 12] = [
+        "up", "down", "left", "right", "pageup", "pagedown", "home", "end", "shift-up", "shift-down", "ctrl-c",
+        "ctrl-a",
+    ];
+
+    fn matches(keymap: &gpui::Keymap, key: &'static str, context: &str) -> usize {
+        let context = gpui::KeyContext::parse(context).unwrap();
+        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        keymap.bindings_for_input(&[keystroke], &[context]).0.len()
+    }
+
+    fn library_keymap(unbindings: Vec<KeyBinding>) -> gpui::Keymap {
+        let diff = DIFF_KEYS.into_iter().map(|key| KeyBinding::new(key, LibraryScroll, Some("Diff")));
+        let root = ["tab", "shift-tab"].into_iter().map(|key| KeyBinding::new(key, LibraryScroll, Some("Root")));
+        let mut keymap = gpui::Keymap::new(diff.chain(root).collect());
+        keymap.add_bindings(unbindings);
+        keymap
+    }
+
+    #[test]
+    fn with_the_keymap_off_the_library_navigation_keys_do_nothing() {
+        let keymap = library_keymap(library_unbindings(false));
+
+        for key in &DIFF_KEYS[..10] {
+            assert_eq!(matches(&keymap, key, "Diff"), 0, "{key}");
+        }
+        assert_eq!(matches(&keymap, "ctrl-c", "Diff"), 1);
+        assert_eq!(matches(&keymap, "ctrl-a", "Diff"), 1);
+        assert_eq!(matches(&keymap, "tab", "Root"), 0);
+        assert_eq!(matches(&keymap, "shift-tab", "Root"), 0);
+    }
+
+    #[test]
+    fn with_the_keymap_on_only_the_tab_of_the_library_root_is_unbound() {
+        let keymap = library_keymap(library_unbindings(true));
+
+        for key in DIFF_KEYS {
+            assert_eq!(matches(&keymap, key, "Diff"), 1, "{key}");
+        }
+        assert_eq!(matches(&keymap, "tab", "Root"), 0);
+        assert_eq!(matches(&keymap, "shift-tab", "Root"), 0);
+    }
+
+    #[test]
+    fn the_own_tab_binding_still_runs_when_the_tab_of_the_library_root_is_unbound() {
+        let mut keymap = library_keymap(library_unbindings(true));
+        keymap.add_bindings([KeyBinding::new("tab", FocusNext, None)]);
+
+        let context = gpui::KeyContext::parse("Root").unwrap();
+        let keystroke = gpui::Keystroke::parse("tab").unwrap();
+        let (found, _) = keymap.bindings_for_input(&[keystroke], &[context]);
+
+        assert_eq!(found.len(), 1);
+        assert!(found[0].action().as_any().is::<FocusNext>());
     }
 
     #[test]
