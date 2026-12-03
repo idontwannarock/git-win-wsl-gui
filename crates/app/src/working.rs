@@ -200,9 +200,7 @@ fn keeps_amending(before: Option<&Branch>, after: &Branch) -> bool {
 }
 
 fn head_is_pushed(branch: Option<&Branch>) -> bool {
-    branch.is_some_and(|branch| {
-        branch.oid.is_some() && branch.upstream.is_some() && matches!(branch.ahead_behind, Some((0, _)))
-    })
+    branch.is_some_and(|branch| matches!(branch.ahead_behind, Some((0, _))))
 }
 
 fn commit_ready(state: CommitState, message: &str) -> bool {
@@ -1195,43 +1193,26 @@ mod tests {
         assert!(!keeps_amending(None, &branch_at(Some(FIRST))));
     }
 
-    fn branch_with(upstream: Option<&str>, ahead_behind: Option<(u32, u32)>) -> Branch {
-        Branch {
-            upstream: upstream.map(str::to_owned),
-            ahead_behind,
-            ..branch_at(Some(FIRST))
-        }
+    fn branch_with(ahead_behind: Option<(u32, u32)>) -> Branch {
+        Branch { ahead_behind, ..branch_at(Some(FIRST)) }
     }
 
     #[test]
-    fn the_head_commit_is_pushed_when_the_branch_has_an_upstream_and_is_not_ahead() {
-        assert!(head_is_pushed(Some(&branch_with(Some("origin/main"), Some((0, 0))))));
-        assert!(head_is_pushed(Some(&branch_with(Some("origin/main"), Some((0, 3))))));
+    fn the_head_commit_is_pushed_when_the_branch_is_not_ahead_of_its_upstream() {
+        assert!(head_is_pushed(Some(&branch_with(Some((0, 0))))));
+        assert!(head_is_pushed(Some(&branch_with(Some((0, 3))))));
     }
 
     #[test]
     fn the_head_commit_is_not_pushed_when_the_branch_is_ahead() {
-        assert!(!head_is_pushed(Some(&branch_with(Some("origin/main"), Some((1, 0))))));
-        assert!(!head_is_pushed(Some(&branch_with(Some("origin/main"), Some((2, 5))))));
+        assert!(!head_is_pushed(Some(&branch_with(Some((1, 0))))));
+        assert!(!head_is_pushed(Some(&branch_with(Some((2, 5))))));
     }
 
     #[test]
-    fn the_head_commit_is_not_pushed_without_an_upstream_or_counts() {
-        assert!(!head_is_pushed(Some(&branch_with(None, None))));
-        assert!(!head_is_pushed(Some(&branch_with(Some("origin/gone"), None))));
-        assert!(!head_is_pushed(Some(&branch_with(None, Some((0, 0))))));
+    fn the_head_commit_is_not_pushed_without_counts() {
+        assert!(!head_is_pushed(Some(&branch_with(None))));
         assert!(!head_is_pushed(None));
-    }
-
-    #[test]
-    fn a_branch_with_no_commit_has_no_pushed_head() {
-        let branch = Branch {
-            upstream: Some("origin/main".to_owned()),
-            ahead_behind: Some((0, 0)),
-            ..branch_at(None)
-        };
-
-        assert!(!head_is_pushed(Some(&branch)));
     }
 
     #[test]
