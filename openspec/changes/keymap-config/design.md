@@ -26,19 +26,19 @@ Keys that come from `gpui-component` and not from the app: `Enter` and `Space` o
 
 There is no central place. A key is a string in an `on_key_down` closure. The same `Step::from_key` helper is called from three files. `README.md` repeats the keys by hand.
 
-## Decisions (proposed; the user must confirm D2, D3, D4)
+## Decisions (D2, D3, D4 confirmed by the user on 2026-12-03)
 
 ### D1. Actions, contexts, and one table
 
 Each action is a gpui action (`actions!`). Each region sets a `key_context` (for example `BranchList`, `ChangesList`, `HistoryList`). One table in `keymap.rs` maps action name, context, and default key. The regions use `on_action` and no longer read key strings (principle: model-the-domain, one rule in one structure).
 
-### D2. What "keymap off" turns off (to confirm)
+### D2. What "keymap off" turns off (confirmed)
 
-Recommended: it turns off every key the app owns (the table in D1, including `Tab` focus movement). It keeps the text editing keys of the inputs, because a text box without arrows and backspace is broken, not mouse-only. `Enter` and `Space` on a `Button` come from `gpui-component`; whether the app can turn them off is not known (to check in the design review). If it cannot, the README states it.
+It turns off every key the app owns (the table in D1, including `Tab` focus movement). It keeps the text editing keys of the inputs, because a text box without arrows and backspace is broken, not mouse-only. `Enter` and `Space` on a `Button` come from `gpui-component`; whether the app can turn them off is not known (to check in the design review). If it cannot, the README states it.
 
-### D3. Config format (to confirm)
+### D3. Config format (confirmed by the user on 2026-12-03)
 
-Recommended: a plain text file `keymap.txt` in `%LOCALAPPDATA%\git-win-wsl-gui\`, one `name = key` line, like the two files the app already writes by hand (`tabs.txt`, `window.txt`), with no new crate. Example:
+A plain text file `keymap.txt` in `%LOCALAPPDATA%\git-win-wsl-gui\`, one `name = key` line, with no new crate. The user confirmed the format on one condition: the keymap file stays apart from the files of the program itself. `tabs.txt` and `window.txt` are state that the app writes. `keymap.txt` is a setting that only the user writes: the app reads it and never writes it. Later settings get their own file (follow-up 8.38). Example:
 
 ```
 enabled = true
@@ -49,9 +49,9 @@ working.discard = delete
 
 Alternative: TOML with the `toml` crate (a new dependency; nested tables).
 
-### D4. A bad line (to confirm)
+### D4. A bad line (confirmed)
 
-Recommended: the app reads the file at start only. A line with an unknown action, an unknown key, or a key that two actions in one context share is ignored. The default key stays for that action, and the app writes the reason to `app.log`. The app does not stop (principle: boundary-discipline). The app writes no config file itself; the README documents the names.
+The app reads the file at start only. A line with an unknown action, an unknown key, or a key that two actions in one context share is ignored. The default key stays for that action, and the app writes the reason to `app.log`. The app does not stop (principle: boundary-discipline). The app writes no config file itself; the README documents the names.
 
 ### D5. A test for the README
 
