@@ -5,6 +5,7 @@ mod branches;
 mod detail;
 mod graph;
 mod keyboard;
+mod keymap;
 mod motion;
 mod repo_view;
 mod shell;
@@ -46,6 +47,7 @@ fn start_trace() {
 
 fn main() {
     start_trace();
+    keymap::record(&keymap::load());
     let initial_path = std::env::args().nth(1);
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_component::init(cx);

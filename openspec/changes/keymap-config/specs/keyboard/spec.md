@@ -23,7 +23,7 @@ The system SHALL give an action in the keymap, with a default key, to every item
 - **THEN** the branch panel shows "Start: ..." with that commit, as the menu item does
 
 ### Requirement: Keymap file
-The system SHALL read the file `%LOCALAPPDATA%\git-win-wsl-gui\keymap.txt` once, at the start. A line `name = key` SHALL replace the key of the action `name`, in every region of that action. The line `name = none` SHALL remove the key of the action. The line `enabled = false` SHALL turn the keymap off. The system SHALL NOT write the file. The file SHALL be apart from the files that the app writes (`tabs.txt`, `window.txt`). A missing file SHALL mean the default keymap. A leading BOM SHALL be ignored. A file that is not valid UTF-8 SHALL count as unreadable: the system SHALL write the reason to `app.log` and use the default keymap.
+The system SHALL read the file `%LOCALAPPDATA%\git-win-wsl-gui\keymap.txt` once, at the start. A line `name = key` SHALL replace the key of the action `name`, in every region of that action. The line `name = none` SHALL remove the key of the action. The values `none`, `true`, and `false` SHALL not depend on the letter case. When a file has several lines for one action, the last good line SHALL win. The line `enabled = false` SHALL turn the keymap off. The system SHALL NOT write the file. The file SHALL be apart from the files that the app writes (`tabs.txt`, `window.txt`). A missing file SHALL mean the default keymap. A leading BOM SHALL be ignored. A blank line and a line that starts with `#` SHALL be skipped. A file that is not valid UTF-8 SHALL count as unreadable: the system SHALL write the reason to `app.log` and use the default keymap.
 
 #### Scenario: Change a key
 - **WHEN** `keymap.txt` has the line `branch.rename = f3` and the app starts
@@ -42,7 +42,7 @@ The system SHALL read the file `%LOCALAPPDATA%\git-win-wsl-gui\keymap.txt` once,
 - **THEN** the keymap is off
 
 ### Requirement: A bad line does not stop the app
-The system SHALL ignore a line that names an unknown action, holds an unknown key, gives `enabled` a value other than `true` or `false`, or is part of a key clash. The system SHALL compare keys after it lowercases them and sorts their modifiers. The system SHALL check clashes in the final table, after it applies all lines, so the order of the lines does not matter. The window-wide keys and the keys of a region SHALL count as one group. The action of an ignored line SHALL keep its default key. The system SHALL write the reason to `app.log`. The app SHALL start.
+The system SHALL ignore a line that names an unknown action, holds an unknown key, gives `enabled` a value other than `true` or `false`, or is part of a key clash. The system SHALL compare keys after it lowercases them and sorts their modifiers. The system SHALL check clashes in the final table, after it applies all lines, so the order of the lines does not matter. The window-wide keys and the keys of a region SHALL count as one group. An ignored line SHALL have no effect: the action keeps the key it had before that line. A line that clashes SHALL be reverted to the default key of its action, and when that revert makes a new clash, the system SHALL revert that line too. The system SHALL write the reason to `app.log`. The app SHALL start.
 
 #### Scenario: Unknown action
 - **WHEN** `keymap.txt` has the line `branch.fly = f5`
