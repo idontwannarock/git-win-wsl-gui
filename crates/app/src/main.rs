@@ -47,11 +47,12 @@ fn start_trace() {
 
 fn main() {
     start_trace();
-    keymap::record(&keymap::load());
+    let keymap = keymap::load();
+    keymap::record(&keymap);
     let initial_path = std::env::args().nth(1);
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_component::init(cx);
-        keyboard::bind(cx);
+        cx.bind_keys(keymap::key_bindings(&keymap, cx));
         motion::follow_system(cx);
         theme::load_fonts(cx);
         theme::apply(cx);

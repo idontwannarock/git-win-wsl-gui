@@ -1,6 +1,7 @@
 use crate::graph::GraphState;
 use crate::repo_view::RepoView;
 use crate::keyboard::{Step, list_region, stepped};
+use crate::keymap::{BranchCheckout, BranchCreate, BranchDelete, BranchRename, ListNext, ListPrevious};
 use gitcore::branch::{
     DeleteMode, StartPoint, checkout_local, checkout_remote, create, delete, remote_counterpart,
     rename, same_branch_name,
@@ -10,7 +11,6 @@ use gitcore::refs::{RefKind, RefLabel};
 use gitcore::remote::delete_remote_branch;
 use gpui::{
     AnyElement, AppContext, ClickEvent, Context, Entity, Hsla, InteractiveElement, IntoElement,
-    KeyDownEvent,
     ParentElement, ScrollStrategy, StatefulInteractiveElement, Styled, Subscription, Window, div,
     prelude::FluentBuilder, px, uniform_list,
 };
@@ -908,19 +908,13 @@ graph: &GraphState, cx: &mut Context<RepoView>) -> AnyElement {
             list_region("branches-region", &graph.branches_nav.focus, cx.theme().ring)
                 .flex_1()
                 .min_h_0()
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    if let Some(step) = Step::from_key(&event.keystroke.key) {
-                        this.step_branch(step, cx);
-                    } else {
-                        match event.keystroke.key.as_str() {
-                            "enter" => this.checkout_selected(cx),
-                            "delete" => this.ask_delete(cx),
-                            "f2" => this.rename_selected(window, cx),
-                            "insert" => this.start_create(None, window, cx),
-                            _ => {}
-                        }
-                    }
-                }))
+                .key_context("BranchList")
+                .on_action(cx.listener(|this, _: &ListPrevious, _, cx| this.step_branch(Step::Previous, cx)))
+                .on_action(cx.listener(|this, _: &ListNext, _, cx| this.step_branch(Step::Next, cx)))
+                .on_action(cx.listener(|this, _: &BranchCheckout, _, cx| this.checkout_selected(cx)))
+                .on_action(cx.listener(|this, _: &BranchDelete, _, cx| this.ask_delete(cx)))
+                .on_action(cx.listener(|this, _: &BranchRename, window, cx| this.rename_selected(window, cx)))
+                .on_action(cx.listener(|this, _: &BranchCreate, window, cx| this.start_create(None, window, cx)))
                 .child(
                     uniform_list(
                         "branches",

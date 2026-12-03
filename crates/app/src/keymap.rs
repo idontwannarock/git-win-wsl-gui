@@ -1,5 +1,23 @@
 use gitcore::trace;
+use gpui::{App, KeyBinding, KeyBindingContextPredicate, actions};
 use std::path::PathBuf;
+use std::rc::Rc;
+
+actions!(
+    keymap,
+    [
+        FocusNext,
+        FocusPrevious,
+        ListPrevious,
+        ListNext,
+        BranchCheckout,
+        BranchDelete,
+        BranchRename,
+        BranchCreate,
+        WorkingToggle,
+        WorkingDiscard,
+    ]
+);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Region {
@@ -11,8 +29,22 @@ pub enum Region {
     UnstagedList,
 }
 
+impl Region {
+    pub fn context(self) -> Option<&'static str> {
+        match self {
+            Self::Window => None,
+            Self::BranchList => Some("BranchList"),
+            Self::HistoryList => Some("HistoryList"),
+            Self::FilesList => Some("FilesList"),
+            Self::StagedList => Some("StagedList"),
+            Self::UnstagedList => Some("UnstagedList"),
+        }
+    }
+}
+
 pub struct Row {
     pub name: &'static str,
+    pub action: &'static str,
     pub key: &'static str,
     pub regions: &'static [Region],
 }
@@ -27,16 +59,46 @@ const ALL_LISTS: &[Region] = &[
 const CHANGE_LISTS: &[Region] = &[Region::StagedList, Region::UnstagedList];
 
 const TABLE: &[Row] = &[
-    Row { name: "focus.next", key: "tab", regions: &[Region::Window] },
-    Row { name: "focus.previous", key: "shift-tab", regions: &[Region::Window] },
-    Row { name: "list.previous", key: "up", regions: ALL_LISTS },
-    Row { name: "list.next", key: "down", regions: ALL_LISTS },
-    Row { name: "branch.checkout", key: "enter", regions: &[Region::BranchList] },
-    Row { name: "branch.delete", key: "delete", regions: &[Region::BranchList] },
-    Row { name: "branch.rename", key: "f2", regions: &[Region::BranchList] },
-    Row { name: "branch.create", key: "insert", regions: &[Region::BranchList] },
-    Row { name: "working.toggle", key: "space", regions: CHANGE_LISTS },
-    Row { name: "working.discard", key: "delete", regions: &[Region::UnstagedList] },
+    Row { name: "focus.next", action: "keymap::FocusNext", key: "tab", regions: &[Region::Window] },
+    Row {
+        name: "focus.previous",
+        action: "keymap::FocusPrevious",
+        key: "shift-tab",
+        regions: &[Region::Window],
+    },
+    Row { name: "list.previous", action: "keymap::ListPrevious", key: "up", regions: ALL_LISTS },
+    Row { name: "list.next", action: "keymap::ListNext", key: "down", regions: ALL_LISTS },
+    Row {
+        name: "branch.checkout",
+        action: "keymap::BranchCheckout",
+        key: "enter",
+        regions: &[Region::BranchList],
+    },
+    Row {
+        name: "branch.delete",
+        action: "keymap::BranchDelete",
+        key: "delete",
+        regions: &[Region::BranchList],
+    },
+    Row {
+        name: "branch.rename",
+        action: "keymap::BranchRename",
+        key: "f2",
+        regions: &[Region::BranchList],
+    },
+    Row {
+        name: "branch.create",
+        action: "keymap::BranchCreate",
+        key: "insert",
+        regions: &[Region::BranchList],
+    },
+    Row { name: "working.toggle", action: "keymap::WorkingToggle", key: "space", regions: CHANGE_LISTS },
+    Row {
+        name: "working.discard",
+        action: "keymap::WorkingDiscard",
+        key: "delete",
+        regions: &[Region::UnstagedList],
+    },
 ];
 
 const MODIFIERS: [&str; 3] = ["ctrl", "alt", "shift"];
@@ -204,6 +266,38 @@ pub fn load() -> Keymap {
     }
 }
 
+fn key_binding(action: &str, key: &str, region: Region, cx: &App) -> Result<KeyBinding, String> {
+    let action = cx.build_action(action, None).map_err(|error| error.to_string())?;
+    let context = match region.context() {
+        Some(name) => {
+            Some(Rc::new(KeyBindingContextPredicate::parse(name).map_err(|error| error.to_string())?))
+        }
+        None => None,
+    };
+    KeyBinding::load(key, action, context, false, None, cx).map_err(|error| error.to_string())
+}
+
+pub fn key_bindings(keymap: &Keymap, cx: &App) -> Vec<KeyBinding> {
+    if !keymap.enabled {
+        return Vec::new();
+    }
+    let mut bindings = Vec::new();
+    for binding in &keymap.bindings {
+        let Some(key) = &binding.key else {
+            continue;
+        };
+        for region in binding.row.regions {
+            match key_binding(binding.row.action, key, *region, cx) {
+                Ok(bound) => bindings.push(bound),
+                Err(reason) => trace::record(|| {
+                    format!("keymap: cannot bind {} = {key} in {region:?}: {reason}", binding.row.name)
+                }),
+            }
+        }
+    }
+    bindings
+}
+
 pub fn record(keymap: &Keymap) {
     trace::record(|| {
         format!("keymap: {} actions, keys {}", keymap.bindings.len(), if keymap.enabled { "on" } else { "off" })
@@ -223,6 +317,31 @@ mod tests {
 
     fn mentions(keymap: &Keymap, word: &str) -> bool {
         keymap.problems.iter().any(|problem| problem.contains(word))
+    }
+
+    #[test]
+    fn every_action_of_the_table_is_registered_with_gpui() {
+        let registered: Vec<&str> =
+            gpui::generate_list_of_all_registered_actions().map(|data| data.name).collect();
+
+        for row in TABLE {
+            assert!(registered.contains(&row.action), "{} is not registered", row.action);
+        }
+    }
+
+    #[test]
+    fn every_region_has_a_context_that_gpui_parses_and_the_window_has_none() {
+        assert_eq!(Region::Window.context(), None);
+        for region in [
+            Region::BranchList,
+            Region::HistoryList,
+            Region::FilesList,
+            Region::StagedList,
+            Region::UnstagedList,
+        ] {
+            let name = region.context().unwrap();
+            assert!(gpui::KeyBindingContextPredicate::parse(name).is_ok(), "{name}");
+        }
     }
 
     #[test]

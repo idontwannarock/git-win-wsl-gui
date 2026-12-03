@@ -1,4 +1,4 @@
-use crate::keyboard::{FocusNext, FocusPrevious};
+use crate::keymap::{FocusNext, FocusPrevious};
 use crate::motion::follow_system;
 use crate::repo_view::{Opened, RepoView};
 use crate::tab_list::TabList;
