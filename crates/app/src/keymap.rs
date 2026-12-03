@@ -14,8 +14,11 @@ actions!(
         BranchDelete,
         BranchRename,
         BranchCreate,
+        BranchCreateHere,
         WorkingToggle,
         WorkingDiscard,
+        WorkingDiscardAll,
+        WorkingRemoveUntracked,
     ]
 );
 
@@ -92,11 +95,29 @@ const TABLE: &[Row] = &[
         key: "insert",
         regions: &[Region::BranchList],
     },
+    Row {
+        name: "branch.create_here",
+        action: || Box::new(BranchCreateHere),
+        key: "ctrl-b",
+        regions: &[Region::BranchList, Region::HistoryList],
+    },
     Row { name: "working.toggle", action: || Box::new(WorkingToggle), key: "space", regions: CHANGE_LISTS },
     Row {
         name: "working.discard",
         action: || Box::new(WorkingDiscard),
         key: "delete",
+        regions: &[Region::UnstagedList],
+    },
+    Row {
+        name: "working.discard_all",
+        action: || Box::new(WorkingDiscardAll),
+        key: "ctrl-shift-d",
+        regions: &[Region::UnstagedList],
+    },
+    Row {
+        name: "working.remove_untracked",
+        action: || Box::new(WorkingRemoveUntracked),
+        key: "ctrl-shift-u",
         regions: &[Region::UnstagedList],
     },
 ];
@@ -347,6 +368,15 @@ mod tests {
         assert_eq!(key(&keymap, "branch.rename").as_deref(), Some("f2"));
         assert_eq!(key(&keymap, "focus.next").as_deref(), Some("tab"));
         assert_eq!(key(&keymap, "working.discard").as_deref(), Some("delete"));
+    }
+
+    #[test]
+    fn the_menu_items_without_a_key_have_a_default_key() {
+        let keymap = decode("");
+
+        assert_eq!(key(&keymap, "working.discard_all").as_deref(), Some("ctrl-shift-d"));
+        assert_eq!(key(&keymap, "working.remove_untracked").as_deref(), Some("ctrl-shift-u"));
+        assert_eq!(key(&keymap, "branch.create_here").as_deref(), Some("ctrl-b"));
     }
 
     #[test]

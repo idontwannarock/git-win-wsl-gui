@@ -2,7 +2,8 @@ use crate::graph::GraphState;
 use crate::repo_view::RepoView;
 use crate::keyboard::{Step, list_region, stepped};
 use crate::keymap::{
-    BranchCheckout, BranchCreate, BranchDelete, BranchRename, ListNext, ListPrevious, Region,
+    BranchCheckout, BranchCreate, BranchCreateHere, BranchDelete, BranchRename, ListNext, ListPrevious,
+    Region,
 };
 use gitcore::branch::{
     DeleteMode, StartPoint, checkout_local, checkout_remote, create, delete, remote_counterpart,
@@ -231,6 +232,11 @@ impl BranchPanel {
         })
     }
 
+    fn selected_start(&self) -> Option<Start> {
+        let label = self.selected_branch()?;
+        Some(Start { point: start_point(label.kind, &label.name), label: label.name.clone() })
+    }
+
     fn can_check_out(&self) -> bool {
         self.selected_branch().is_some_and(|label| !label.is_head)
     }
@@ -381,6 +387,13 @@ impl RepoView {
         }
         graph.branches.ask_create(start);
         self.open_input(String::new(), window, cx);
+    }
+
+    fn start_create_at_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(start) = self.graph().and_then(|graph| graph.branches.selected_start()) else {
+            return;
+        };
+        self.start_create(Some(start), window, cx);
     }
 
     pub fn start_branch_from(&mut self, point: StartPoint, label: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -917,6 +930,7 @@ graph: &GraphState, cx: &mut Context<RepoView>) -> AnyElement {
                 .on_action(cx.listener(|this, _: &BranchDelete, _, cx| this.ask_delete(cx)))
                 .on_action(cx.listener(|this, _: &BranchRename, window, cx| this.rename_selected(window, cx)))
                 .on_action(cx.listener(|this, _: &BranchCreate, window, cx| this.start_create(None, window, cx)))
+                .on_action(cx.listener(|this, _: &BranchCreateHere, window, cx| this.start_create_at_selected(window, cx)))
                 .child(
                     uniform_list(
                         "branches",
@@ -1027,6 +1041,19 @@ mod tests {
         let mut panel = BranchPanel::new(&refs);
         panel.select(kind, name.to_owned());
         panel
+    }
+
+    #[test]
+    fn a_branch_created_here_starts_at_the_selected_branch() {
+        assert_eq!(
+            panel_with_selection(RefKind::Branch, "topic").selected_start(),
+            Some(Start { point: StartPoint::Local("topic".to_owned()), label: "topic".to_owned() })
+        );
+        assert_eq!(
+            panel_with_selection(RefKind::RemoteBranch, "origin/topic").selected_start(),
+            Some(Start { point: StartPoint::Remote("origin/topic".to_owned()), label: "origin/topic".to_owned() })
+        );
+        assert_eq!(BranchPanel::new(&HashMap::new()).selected_start(), None);
     }
 
     #[test]
