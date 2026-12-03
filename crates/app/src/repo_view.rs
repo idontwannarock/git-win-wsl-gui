@@ -1,7 +1,7 @@
 use crate::bench::ScrollBench;
 use crate::branches::{branches_view, create_branch_here};
 use crate::keyboard::{Step, list_region, stepped};
-use crate::keymap::{ListNext, ListPrevious, Region};
+use crate::keymap::{BranchCreateHere, ListNext, ListPrevious, Region};
 use crate::sync::{sync_buttons, sync_note_line};
 use crate::theme::{MONO, chip_colors};
 use crate::detail::{Detail, Load, detail_view, file_rows};
@@ -251,6 +251,17 @@ impl RepoView {
         self.select_commit(index, cx);
     }
 
+    fn start_branch_from_selected_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Screen::Loaded(graph) = &self.screen else {
+            return;
+        };
+        let Some(detail) = &graph.detail else {
+            return;
+        };
+        let (point, label) = (StartPoint::Commit(detail.commit.id.clone()), start_label(&detail.commit));
+        self.start_branch_from(point, label, window, cx);
+    }
+
     pub fn step_file(&mut self, step: Step, cx: &mut Context<Self>) {
         let Screen::Loaded(graph) = &self.screen else {
             return;
@@ -385,6 +396,9 @@ impl RepoView {
                         .key_context(Region::HistoryList.context())
                         .on_action(cx.listener(|this, _: &ListPrevious, _, cx| this.step_commit(Step::Previous, cx)))
                         .on_action(cx.listener(|this, _: &ListNext, _, cx| this.step_commit(Step::Next, cx)))
+                        .on_action(cx.listener(|this, _: &BranchCreateHere, window, cx| {
+                            this.start_branch_from_selected_commit(window, cx)
+                        }))
                         .child(
                             uniform_list(
                                 "graph",

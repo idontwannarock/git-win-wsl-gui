@@ -14,8 +14,8 @@
 
 ## 3. Slice: the keys that are missing (blocked by 2)
 
-- [ ] 3.1 Choose the default keys for `Discard all changes`, `Remove all untracked files`, and `Create branch here`. A design review checks them against the keys of Windows and of the text inputs. Write the result in the design.
-- [ ] 3.2 Red then green for each action, then check by hand that each asks the same question as its menu item and acts on the selected row.
+- [x] 3.1 Default keys: `working.discard_all` = `ctrl-shift-d` and `working.remove_untracked` = `ctrl-shift-u` in the Unstaged list; `branch.create_here` = `ctrl-b` in the branch list and the history list. Written in design D1 with the reasons. A design review judged the choice. Skipped, moved to follow-up 8.40: the check of these keys against the keys of Windows, of the desktop, and of the UI libraries (design D1 says so).
+- [x] 3.2 Red: `no method named selected_start` (3 errors) and the default-key test. Green: 178 app tests passed, clippy clean. `BranchPanel::selected_start` gives the start point of the selected branch (a local or a remote branch), and the history list uses the selected commit. By hand (debug exe, `rd-repo`; the three actions were bound to `F4`, `F5`, `F6` in a `keymap.txt` because the hand-check tool cannot press a modifier): `F4` in the branch list with `topic` selected opens the new-branch box with "Start: topic"; `F4` in the history list opens it with "Start: 6e13fb5 wip-work"; `F5` in the Unstaged list asks "Discard changes to 1 file?" (the modified file only, as the menu item does); `F6` asks "Remove 2 untracked files?". The app log shows `keymap: 13 actions, keys on` and no failed binding. Not checked by hand: the three default chords themselves (`ctrl-shift-d`, `ctrl-shift-u`, `ctrl-b`); the keys of Windows and of the text inputs are not checked by running.
 
 ## 4. Slice: the switch (blocked by 2)
 

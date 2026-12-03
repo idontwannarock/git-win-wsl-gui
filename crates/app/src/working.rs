@@ -1,7 +1,9 @@
 use crate::detail::{Load, file_row, name_and_folder};
 use crate::repo_view::RepoView;
 use crate::keyboard::{ListNav, Step, list_region, stepped};
-use crate::keymap::{ListNext, ListPrevious, Region, WorkingDiscard, WorkingToggle};
+use crate::keymap::{
+    ListNext, ListPrevious, Region, WorkingDiscard, WorkingDiscardAll, WorkingRemoveUntracked, WorkingToggle,
+};
 use gitcore::diff::worktree_file_patch;
 use gitcore::exec::CommandError;
 use gitcore::hunk::{LineSpan, PatchSide, discard_patch, hunk_at, hunk_patch, lines_patch};
@@ -603,6 +605,9 @@ impl RepoView {
         let Some(graph) = self.graph_mut() else {
             return;
         };
+        if graph.working.busy() {
+            return;
+        }
         let unstaged = graph.working.list(Side::Unstaged).to_vec();
         graph.working.discard.ask_all(&unstaged);
         cx.notify();
@@ -612,6 +617,9 @@ impl RepoView {
         let Some(graph) = self.graph_mut() else {
             return;
         };
+        if graph.working.busy() {
+            return;
+        }
         let unstaged = graph.working.list(Side::Unstaged).to_vec();
         graph.working.discard.ask_untracked(&unstaged);
         cx.notify();
@@ -1004,6 +1012,8 @@ fn group_list(side: Side, count: usize, nav: &ListNav, cx: &mut Context<RepoView
         .on_action(cx.listener(move |this, _: &WorkingToggle, _, cx| this.toggle_selected(side, cx)))
         .when(side == Side::Unstaged, |list| {
             list.on_action(cx.listener(|this, _: &WorkingDiscard, _, cx| this.ask_discard(cx)))
+                .on_action(cx.listener(|this, _: &WorkingDiscardAll, _, cx| this.ask_discard_all(cx)))
+                .on_action(cx.listener(|this, _: &WorkingRemoveUntracked, _, cx| this.ask_remove_untracked(cx)))
         })
         .child(
             uniform_list(
