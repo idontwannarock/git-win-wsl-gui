@@ -28,6 +28,7 @@ use std::ops::Range;
 
 const LIST_WIDTH: f32 = 320.0;
 const COMMIT_ERROR_MAX_HEIGHT: f32 = 120.0;
+const PUSHED_AMEND_WARNING: &str = "Already pushed. Push is refused after the amend.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -198,6 +199,10 @@ fn keeps_amending(before: Option<&Branch>, after: &Branch) -> bool {
     head.is_some() && head == after.oid.as_ref()
 }
 
+fn head_is_pushed(branch: Option<&Branch>) -> bool {
+    branch.is_some_and(|branch| matches!(branch.ahead_behind, Some((0, _))))
+}
+
 fn commit_ready(state: CommitState, message: &str) -> bool {
     let has_content = if state.amending { state.has_commit } else { state.staged };
     has_content && !state.busy && !message.trim().is_empty()
@@ -270,6 +275,10 @@ impl Working {
 
     fn has_commit(&self) -> bool {
         self.branch.as_ref().is_some_and(|branch| branch.oid.is_some())
+    }
+
+    fn amends_a_pushed_commit(&self) -> bool {
+        self.amending && head_is_pushed(self.branch.as_ref())
     }
 
     fn can_toggle_amend(&self) -> bool {
@@ -1056,6 +1065,12 @@ pub fn changes_view(working: &Working, cx: &mut Context<RepoView>) -> AnyElement
                 .text_color(danger)
                 .child(error)
         }))
+        .children(working.amends_a_pushed_commit().then(|| {
+            div()
+                .text_xs()
+                .text_color(cx.theme().warning)
+                .child(PUSHED_AMEND_WARNING)
+        }))
         .child(
             div()
                 .flex()
@@ -1176,6 +1191,28 @@ mod tests {
         assert!(!keeps_amending(before.as_ref(), &branch_at(Some(SECOND))));
         assert!(!keeps_amending(before.as_ref(), &branch_at(None)));
         assert!(!keeps_amending(None, &branch_at(Some(FIRST))));
+    }
+
+    fn branch_with(ahead_behind: Option<(u32, u32)>) -> Branch {
+        Branch { ahead_behind, ..branch_at(Some(FIRST)) }
+    }
+
+    #[test]
+    fn the_head_commit_is_pushed_when_the_branch_is_not_ahead_of_its_upstream() {
+        assert!(head_is_pushed(Some(&branch_with(Some((0, 0))))));
+        assert!(head_is_pushed(Some(&branch_with(Some((0, 3))))));
+    }
+
+    #[test]
+    fn the_head_commit_is_not_pushed_when_the_branch_is_ahead() {
+        assert!(!head_is_pushed(Some(&branch_with(Some((1, 0))))));
+        assert!(!head_is_pushed(Some(&branch_with(Some((2, 5))))));
+    }
+
+    #[test]
+    fn the_head_commit_is_not_pushed_without_counts() {
+        assert!(!head_is_pushed(Some(&branch_with(None))));
+        assert!(!head_is_pushed(None));
     }
 
     #[test]
