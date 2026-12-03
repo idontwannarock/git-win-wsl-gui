@@ -65,7 +65,7 @@ The system SHALL ignore a line that names an unknown action, holds an unknown ke
 - **THEN** the line is ignored and `Tab` still moves the focus
 
 ### Requirement: Turn the keymap off
-The system SHALL turn off every key that the app binds, `Tab` and `Shift+Tab` included, when `keymap.txt` has the line `enabled = false`. The text inputs SHALL keep their text editing keys. The app SHALL stay fully usable with the mouse. The `README.md` SHALL state which keys stay on: the `Enter` and `Space` activation of a focused element, and the keys of the diff view that the app cannot turn off.
+The system SHALL turn off every key that the app binds, `Tab` and `Shift+Tab` included, when `keymap.txt` has the line `enabled = false`. The text inputs SHALL keep their text editing keys. The app SHALL stay fully usable with the mouse. The `README.md` SHALL state which keys stay on: the `Enter` and `Space` activation of a focused element, and `ctrl-c` and `ctrl-a` of the diff view.
 
 #### Scenario: Keymap off
 - **WHEN** `keymap.txt` has the line `enabled = false`, and the user presses `Delete` in the branch list

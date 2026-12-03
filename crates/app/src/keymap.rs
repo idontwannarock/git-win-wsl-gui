@@ -301,12 +301,12 @@ const ROOT_FOCUS: [&str; 2] = ["tab", "shift-tab"];
 const DIFF_NAVIGATION: [&str; 10] =
     ["up", "down", "left", "right", "pageup", "pagedown", "home", "end", "shift-up", "shift-down"];
 
-fn unbound(context: &str, keys: &[&'static str]) -> impl Iterator<Item = KeyBinding> {
-    keys.iter().map(|key| KeyBinding::new(key, NoAction, Some(context))).collect::<Vec<_>>().into_iter()
+fn unbound(context: &str, keys: &[&'static str]) -> Vec<KeyBinding> {
+    keys.iter().map(|key| KeyBinding::new(key, NoAction, Some(context))).collect()
 }
 
 fn library_unbindings(keymap_enabled: bool) -> Vec<KeyBinding> {
-    let mut bindings: Vec<KeyBinding> = unbound("Root", &ROOT_FOCUS).collect();
+    let mut bindings = unbound("Root", &ROOT_FOCUS);
     if !keymap_enabled {
         bindings.extend(unbound("Diff", &DIFF_NAVIGATION));
     }
