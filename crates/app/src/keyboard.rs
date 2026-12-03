@@ -9,16 +9,6 @@ pub enum Step {
     Next,
 }
 
-impl Step {
-    pub fn from_key(key: &str) -> Option<Self> {
-        match key {
-            "up" => Some(Self::Previous),
-            "down" => Some(Self::Next),
-            _ => None,
-        }
-    }
-}
-
 pub fn stepped(len: usize, current: Option<usize>, step: Step) -> Option<usize> {
     let last = len.checked_sub(1)?;
     Some(match (current, step) {
@@ -56,13 +46,6 @@ pub fn list_region(id: impl Into<ElementId>, focus: &FocusHandle, ring: Hsla) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_up_and_down_are_steps() {
-        assert_eq!(Step::from_key("up"), Some(Step::Previous));
-        assert_eq!(Step::from_key("down"), Some(Step::Next));
-        assert_eq!(Step::from_key("space"), None);
-    }
 
     #[test]
     fn an_empty_list_has_no_step() {

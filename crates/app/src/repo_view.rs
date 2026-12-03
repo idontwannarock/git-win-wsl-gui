@@ -1,6 +1,7 @@
 use crate::bench::ScrollBench;
 use crate::branches::{branches_view, create_branch_here};
 use crate::keyboard::{Step, list_region, stepped};
+use crate::keymap::{ListNext, ListPrevious, Region};
 use crate::sync::{sync_buttons, sync_note_line};
 use crate::theme::{MONO, chip_colors};
 use crate::detail::{Detail, Load, detail_view, file_rows};
@@ -13,7 +14,7 @@ use gitcore::refs::RefLabel;
 use gitcore::repo::open_repository;
 use gitcore::runner::{RepoLocation, Runner};
 use gpui::{
-    AnyElement, AppContext, Context, Div, EventEmitter, FocusHandle, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
+    AnyElement, AppContext, Context, Div, EventEmitter, FocusHandle, Hsla, InteractiveElement, IntoElement,
     ParentElement, Render, ScrollStrategy, StatefulInteractiveElement, Styled, Window,
     UniformListScrollHandle, div, prelude::FluentBuilder, px, uniform_list,
 };
@@ -381,11 +382,9 @@ impl RepoView {
                     list_region("history-region", &graph.history_focus, cx.theme().ring)
                         .flex_1()
                         .min_h_0()
-                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                            if let Some(step) = Step::from_key(&event.keystroke.key) {
-                                this.step_commit(step, cx);
-                            }
-                        }))
+                        .key_context(Region::HistoryList.context())
+                        .on_action(cx.listener(|this, _: &ListPrevious, _, cx| this.step_commit(Step::Previous, cx)))
+                        .on_action(cx.listener(|this, _: &ListNext, _, cx| this.step_commit(Step::Next, cx)))
                         .child(
                             uniform_list(
                                 "graph",

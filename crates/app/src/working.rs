@@ -1,6 +1,7 @@
 use crate::detail::{Load, file_row, name_and_folder};
 use crate::repo_view::RepoView;
 use crate::keyboard::{ListNav, Step, list_region, stepped};
+use crate::keymap::{ListNext, ListPrevious, Region, WorkingDiscard, WorkingToggle};
 use gitcore::diff::worktree_file_patch;
 use gitcore::exec::CommandError;
 use gitcore::hunk::{LineSpan, PatchSide, discard_patch, hunk_at, hunk_patch, lines_patch};
@@ -13,8 +14,8 @@ use gitcore::status::{
 };
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, Hsla, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, ScrollStrategy, StatefulInteractiveElement, Styled, Subscription,
-    Div, Task, Window, div, px, uniform_list,
+    ParentElement, ScrollStrategy, StatefulInteractiveElement, Styled, Subscription,
+    Div, Task, Window, div, prelude::FluentBuilder, px, uniform_list,
 };
 use gpui_component::ActiveTheme;
 use gpui_component::Disableable;
@@ -997,15 +998,16 @@ fn group_list(side: Side, count: usize, nav: &ListNav, cx: &mut Context<RepoView
     };
     list_region(region, &nav.focus, cx.theme().ring)
         .size_full()
-        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-            if let Some(step) = Step::from_key(&event.keystroke.key) {
-                this.step_working(side, step, cx);
-            } else if event.keystroke.key == "space" {
-                this.toggle_selected(side, cx);
-            } else if event.keystroke.key == "delete" && side == Side::Unstaged {
-                this.ask_discard(cx);
-            }
-        }))
+        .key_context(match side {
+            Side::Staged => Region::StagedList.context(),
+            Side::Unstaged => Region::UnstagedList.context(),
+        })
+        .on_action(cx.listener(move |this, _: &ListPrevious, _, cx| this.step_working(side, Step::Previous, cx)))
+        .on_action(cx.listener(move |this, _: &ListNext, _, cx| this.step_working(side, Step::Next, cx)))
+        .on_action(cx.listener(move |this, _: &WorkingToggle, _, cx| this.toggle_selected(side, cx)))
+        .when(side == Side::Unstaged, |list| {
+            list.on_action(cx.listener(|this, _: &WorkingDiscard, _, cx| this.ask_discard(cx)))
+        })
         .child(
             uniform_list(
                 id,
