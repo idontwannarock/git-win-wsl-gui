@@ -1,6 +1,6 @@
 ## Context
 
-### Inventory of the keys today (read from the code on 2026-12-03; not yet checked by running the app)
+### Inventory of the keys today (read from the code on 2026-12-03; two reviews agree that no key of the app is missing; not yet checked by running the app)
 
 | Region | Key | Action | Code |
 | --- | --- | --- | --- |
@@ -16,11 +16,14 @@
 | Staged and Unstaged lists | `Space` | stage or unstage | `working.rs:1003` |
 | Unstaged list | `Delete` | discard, with a question | `working.rs:1005` |
 
-Keys that come from `gpui-component` and not from the app: `Enter` and `Space` on a focused `Button`; the text editing keys in an input; `Shift+Up` and `Shift+Down` to select diff lines (to be checked).
+Keys that the UI libraries own and the app does not bind:
+- `Enter` and `Space` on a focused element that has `on_click` (a `Button` and others). gpui handles them in the element, not in a key binding (`gpui` `div.rs`, found by the correctness lens).
+- The text editing keys of the inputs.
+- The keys of the `Diff` context, bound in `gpui_component::init`: `up down left right pageup pagedown home end shift-up shift-down ctrl-c ctrl-a` (`gpui-component` `diff/mod.rs`, found by the correctness lens).
 
-### Menu items with no key (the gaps)
+### Menu items with no key
 
-`Discard all changes`, `Remove all untracked files` (Unstaged header menu); `Create branch here` (commit row, branch row); `Discard this hunk` (diff menu). The tab bar has no key (follow-up 8.17).
+`Discard all changes`, `Remove all untracked files` (Unstaged header menu); `Create branch here` (commit row, branch row); `Discard this hunk` and `Discard selected lines` (diff menu). The tab bar has no key (follow-up 8.17). This change gives keys to the first three. The diff items are follow-up 8.39.
 
 ### The pattern today
 
@@ -28,13 +31,28 @@ There is no central place. A key is a string in an `on_key_down` closure. The sa
 
 ## Decisions (D2, D3, D4 confirmed by the user on 2026-12-03)
 
-### D1. Actions, contexts, and one table
+### D1. Actions, regions, and one table
 
-Each action is a gpui action (`actions!`). Each region sets a `key_context` (for example `BranchList`, `ChangesList`, `HistoryList`). One table in `keymap.rs` maps action name, context, and default key. The regions use `on_action` and no longer read key strings (principle: model-the-domain, one rule in one structure).
+Each action is a gpui action (`actions!`). Each region sets a `key_context`: `BranchList`, `HistoryList`, `FilesList`, `StagedList`, `UnstagedList` (own context, because `Delete` differs from the Staged list). One row of the table is one action name with its default key and the regions where it works. Rows today:
 
-### D2. What "keymap off" turns off (confirmed)
+| Action name | Default key | Regions |
+| --- | --- | --- |
+| `focus.next`, `focus.previous` | `tab`, `shift-tab` | whole window |
+| `list.previous`, `list.next` | `up`, `down` | all 5 lists |
+| `branch.checkout`, `branch.delete`, `branch.rename`, `branch.create` | `enter`, `delete`, `f2`, `insert` | `BranchList` |
+| `working.toggle` | `space` | `StagedList`, `UnstagedList` |
+| `working.discard` | `delete` | `UnstagedList` |
 
-It turns off every key the app owns (the table in D1, including `Tab` focus movement). It keeps the text editing keys of the inputs, because a text box without arrows and backspace is broken, not mouse-only. `Enter` and `Space` on a `Button` come from `gpui-component`; whether the app can turn them off is not known (to check in the design review). If it cannot, the README states it.
+One name changes the key in every region of its row; a key for only one list is not possible (accepted: the simpler file, and the shared `Step` code stays). The three new actions (`working.discard_all`, `working.remove_untracked`, `branch.create_here`) get their rows in slice 3. The regions use `on_action` and no longer read key strings (principle: model-the-domain).
+
+### D2. What "keymap off" turns off (confirmed; answers from the reviews)
+
+It turns off every key the app binds (the table in D1, `Tab` and `Shift+Tab` included). It keeps:
+- The text editing keys of the inputs: an input without arrows and `Backspace` is broken, not mouse-only.
+- `Enter` and `Space` on a focused element with `on_click`. The app cannot turn them off with a key binding. The README says so.
+- The keys of the `Diff` context: slice 4 tries to unbind the navigation keys (`up down left right pageup pagedown home end shift-up shift-down`) with gpui `Unbind` or `NoAction` when the keymap is off, and keeps `ctrl-c` and `ctrl-a` (copy and select all are not navigation). If gpui cannot unbind them, the README lists them as an exception.
+
+Both library claims come from reading the source, not from running the app; slice 4 checks them by hand.
 
 ### D3. Config format (confirmed by the user on 2026-12-03)
 
@@ -44,30 +62,35 @@ A plain text file `keymap.txt` in `%LOCALAPPDATA%\git-win-wsl-gui\`, one `name =
 enabled = true
 branch.checkout = enter
 branch.rename = f2
-working.discard = delete
+working.discard = none
 ```
 
-Alternative: TOML with the `toml` crate (a new dependency; nested tables).
+- `name = none` removes the key of that action.
+- `enabled` takes only `true` or `false`. Any other value: the line is ignored and the keymap stays on.
+- The app strips a leading BOM. A file that is not valid UTF-8 (for example UTF-16 from PowerShell 5) counts as unreadable: the app logs it and uses the default keymap.
 
-### D4. A bad line (confirmed)
+### D4. A bad line (confirmed; details from the reviews)
 
-The app reads the file at start only. A line with an unknown action, an unknown key, or a key that two actions in one context share is ignored. The default key stays for that action, and the app writes the reason to `app.log`. The app does not stop (principle: boundary-discipline). The app writes no config file itself; the README documents the names.
+The app reads the file at start only. A line is bad when it has an unknown action, an unknown key, a bad `enabled` value, or a key clash. The bad line is ignored. The action keeps its default key, and the app writes the reason to `app.log`. The app does not stop (principle: boundary-discipline). The app writes no config file itself; the README documents the names.
 
-### D5. A test for the README
+- Unknown key: gpui does not reject an unknown key name (`Keystroke::parse` keeps any string as a key). `keymap.rs` owns the list of valid key names (`a` to `z`, `0` to `9`, `f1` to `f12`, `up`, `down`, `left`, `right`, `enter`, `space`, `tab`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `escape`, `backspace`) and the modifiers (`ctrl`, `shift`, `alt`). The app lowercases a key and sorts the modifiers (`shift-ctrl-x` and `ctrl-shift-x` are one key) before it compares. The app registers keys with `KeyBinding::load`, not `KeyBinding::new` (`new` takes a static string and panics on a bad one). A multi-key sequence is not accepted.
+- Clash: the app first applies all lines, then checks the final table, so the result does not depend on the order of the lines, and the user can swap two keys (`branch.checkout = f2` with `branch.rename = enter`). Only the lines that are part of a final clash are ignored. The window-wide keys and the keys of a region are one group: a key may not appear twice in the same group. Otherwise the deeper context would win in gpui and, for example, `branch.checkout = tab` would trap the focus in the branch list.
 
-A test compares the Keyboard table in `README.md` with the default table, so the document cannot drift (principle: prove-it-works).
+### D5. The README and its test
+
+The README Keyboard table gets one row per action with the columns name, key, and region. A test compares the columns name and key with the default table. This is a check for the developer, so it is a task and not a requirement of the system (principle: prove-it-works).
 
 ### D6. Order of work (slices)
 
-1. `keymap.rs`: table, parser of the config, tests (pure, no UI).
+1. `keymap.rs`: table, key names, parser of the file, tests (pure, no UI).
 2. Move the branch list, then the Changes lists, then the history and file lists to actions. Each step ends with a check by hand.
-3. The 4 gap keys.
-4. The keymap-off switch.
-5. Tab keys (8.17).
-6. README and the README test.
+3. Choose the 3 default keys and add the 3 actions. The target of an action is the selected row (a menu item acts on the row that was right-clicked).
+4. The keymap-off switch, with the check of the library claims in D2.
+5. README, the test of the table, and the final checks.
 
 ## Risks
 
 - gpui `key_context` and focus: a list receives its keys only while it has focus. The current behavior must stay. The check by hand covers each list.
-- The default for a gap key can clash with the keys of Windows or of the text inputs (`Ctrl+...`). The defaults are chosen in the design review of slice 3.
-- A user who removes a key and forgets the action has no way back except editing the file. A line `enabled = false` is the one switch for the whole map.
+- The default for a new key can clash with the keys of Windows or of the text inputs. Slice 3 chooses them, and a design review checks them.
+- A user who sets keys wrongly can still use the mouse. `enabled = false` is the one switch for the whole map.
+- The claims about `Enter` and `Space` on buttons and about the `Diff` keys are not run yet. If slice 4 shows that they are wrong, the README text and D2 change.
