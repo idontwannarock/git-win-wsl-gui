@@ -992,16 +992,13 @@ fn group_list(side: Side, count: usize, nav: &ListNav, cx: &mut Context<RepoView
     if count == 0 {
         return Label::new("No files").into_any_element();
     }
-    let (region, id) = match side {
-        Side::Staged => ("staged-region", "staged-list"),
-        Side::Unstaged => ("unstaged-region", "unstaged-list"),
+    let (region, id, context) = match side {
+        Side::Staged => ("staged-region", "staged-list", Region::StagedList.context()),
+        Side::Unstaged => ("unstaged-region", "unstaged-list", Region::UnstagedList.context()),
     };
     list_region(region, &nav.focus, cx.theme().ring)
         .size_full()
-        .key_context(match side {
-            Side::Staged => Region::StagedList.context(),
-            Side::Unstaged => Region::UnstagedList.context(),
-        })
+        .key_context(context)
         .on_action(cx.listener(move |this, _: &ListPrevious, _, cx| this.step_working(side, Step::Previous, cx)))
         .on_action(cx.listener(move |this, _: &ListNext, _, cx| this.step_working(side, Step::Next, cx)))
         .on_action(cx.listener(move |this, _: &WorkingToggle, _, cx| this.toggle_selected(side, cx)))
