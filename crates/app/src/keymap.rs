@@ -377,6 +377,8 @@ mod tests {
         assert_eq!(key(&keymap, "working.discard_all").as_deref(), Some("ctrl-shift-d"));
         assert_eq!(key(&keymap, "working.remove_untracked").as_deref(), Some("ctrl-shift-u"));
         assert_eq!(key(&keymap, "branch.create_here").as_deref(), Some("ctrl-b"));
+        let create_here = TABLE.iter().find(|row| row.name == "branch.create_here").unwrap();
+        assert_eq!(create_here.regions, [Region::BranchList, Region::HistoryList]);
     }
 
     #[test]

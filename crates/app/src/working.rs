@@ -605,6 +605,9 @@ impl RepoView {
         let Some(graph) = self.graph_mut() else {
             return;
         };
+        if graph.working.busy() {
+            return;
+        }
         let unstaged = graph.working.list(Side::Unstaged).to_vec();
         graph.working.discard.ask_all(&unstaged);
         cx.notify();
@@ -614,6 +617,9 @@ impl RepoView {
         let Some(graph) = self.graph_mut() else {
             return;
         };
+        if graph.working.busy() {
+            return;
+        }
         let unstaged = graph.working.list(Side::Unstaged).to_vec();
         graph.working.discard.ask_untracked(&unstaged);
         cx.notify();
