@@ -23,7 +23,7 @@ The system SHALL give an action in the keymap, with a default key, to every item
 - **THEN** the branch panel shows "Start: ..." with that commit, as the menu item does
 
 ### Requirement: Keymap file
-The system SHALL read the file `%LOCALAPPDATA%\git-win-wsl-gui\keymap.txt` once, at the start. A line `name = key` SHALL replace the key of the action `name`, in every region of that action. The line `name = none` SHALL remove the key of the action. The line `enabled = false` SHALL turn the keymap off. The system SHALL NOT write the file. The file SHALL be apart from the files that the app writes (`tabs.txt`, `window.txt`). A missing file SHALL mean the default keymap. A leading BOM SHALL be ignored. A file that is not valid UTF-8 SHALL count as unreadable: the system SHALL write the reason to `app.log` and use the default keymap.
+The system SHALL read the file `%LOCALAPPDATA%\git-win-wsl-gui\keymap.txt` once, at the start. A line `name = key` SHALL replace the key of the action `name`, in every region of that action. The line `name = none` SHALL remove the key of the action. The line `enabled = false` SHALL turn the keymap off. The system SHALL NOT write the file. The file SHALL be apart from the files that the app writes (`tabs.txt`, `window.txt`). A missing file SHALL mean the default keymap. A leading BOM SHALL be ignored. A blank line and a line that starts with `#` SHALL be skipped. A file that is not valid UTF-8 SHALL count as unreadable: the system SHALL write the reason to `app.log` and use the default keymap.
 
 #### Scenario: Change a key
 - **WHEN** `keymap.txt` has the line `branch.rename = f3` and the app starts
