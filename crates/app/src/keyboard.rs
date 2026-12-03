@@ -1,16 +1,7 @@
 use gpui::{
-    App, Div, ElementId, FocusHandle, Hsla, InteractiveElement, KeyBinding, Stateful, Styled,
-    UniformListScrollHandle, actions, div, transparent_black,
+    App, Div, ElementId, FocusHandle, Hsla, InteractiveElement, Stateful, Styled,
+    UniformListScrollHandle, div, transparent_black,
 };
-
-actions!(keyboard, [FocusNext, FocusPrevious]);
-
-pub fn bind(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("tab", FocusNext, None),
-        KeyBinding::new("shift-tab", FocusPrevious, None),
-    ]);
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Step {
