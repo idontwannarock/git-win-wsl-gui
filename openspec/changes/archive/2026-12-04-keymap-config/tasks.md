@@ -23,5 +23,5 @@
 
 ## 5. Slice: documents and final checks (blocked by 3, 4)
 
-- [ ] 5.1 `README.md` Keyboard section: a table with the columns name, key, and region; the file `keymap.txt` with its lines; the switch; the keys that stay on. A test compares the columns name and key with the default table.
-- [ ] 5.2 `openspec/follow-ups.md`: 8.36 done. Run `cargo test`, `cargo clippy -- -D warnings`, `cargo build --release`, `openspec validate --specs`.
+- [x] 5.1 `README.md` Keyboard section: a table with the columns name, key, and region (13 rows); the file `keymap.txt` with its lines; the switch; the keys that stay on; the keymap line in the Debug log section. One test compares all three columns with the default table, in order. Red: `left: []` (the README had no such rows). Green: 182 app tests passed.
+- [x] 5.2 `openspec/follow-ups.md`: 8.36 done. Results: `cargo test --workspace` 182 app tests and 312 gitcore tests passed; `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo build --release` finished; `openspec validate --specs` 9 passed, 0 failed.
