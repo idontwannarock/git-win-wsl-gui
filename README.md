@@ -80,7 +80,9 @@ Each key runs one action. A key works only while its region has the focus. The r
 - `working.toggle` stages or unstages the selected file. `working.discard` discards the selected unstaged file, after a question.
 - `working.discard_all` and `working.remove_untracked` open the same question as `Discard all changes` and `Remove all untracked files` in the Unstaged header menu. Nothing is lost before you confirm.
 
-The menu items `Discard this hunk` and `Discard selected lines` have no key yet. The tab bar works with the mouse only (see Tabs).
+The menu items `Discard this hunk` and `Discard selected lines` have no key yet.
+
+The regions are: `BranchList` (the branch panel), `HistoryList` (the commit history), `FilesList` (the files of the selected commit), `StagedList` and `UnstagedList` (the two lists of the Changes tab). The other sections of this file name the default keys. If you changed or removed a key, use the right-click menu instead.
 
 ### Change the keys
 
@@ -95,7 +97,7 @@ working.discard = none
 - A key is one key with the modifiers `ctrl`, `alt`, and `shift` in front, joined by `-`: `ctrl-shift-d`. The letter case and the order of the modifiers do not matter. The key is `a` to `z`, `0` to `9`, `f1` to `f12`, `up`, `down`, `left`, `right`, `enter`, `space`, `tab`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `escape`, or `backspace`. A sequence of keys is not possible.
 - `name = none` removes the key of that action.
 - A name has one key for all its regions. A key may not appear twice in `Window` and a region, or twice in one region. You can swap two keys (`branch.checkout = f2` and `branch.rename = enter`).
-- A line that the app cannot use is ignored, and the action keeps its default key. The app writes the reason to `app.log` (see Debug log). The app does not stop. Blank lines and lines that start with `#` are skipped.
+- A line that the app cannot use (an unknown name or key) is ignored: the action keeps the key it had before that line. A line that clashes with another key is the exception: its action goes back to its default key. The app writes the reason to `app.log` (see Debug log). The app does not stop. Blank lines and lines that start with `#` are skipped.
 - A line with the same name twice: the last good line counts.
 
 ### Turn all keys off
@@ -103,7 +105,7 @@ working.discard = none
 `enabled = false` turns off every key of the table above, `Tab` and `Shift+Tab` included. The navigation keys of the diff view (arrows, `PageUp`, `PageDown`, `Home`, `End`) are off too. The app then works with the mouse only. Any value other than `true` or `false` is ignored, and the keys stay on.
 
 These keys stay on, because the app cannot turn them off or they are not navigation:
-- `Enter` and `Space` on a focused button or other clickable element. The UI library handles them. With the keymap off, `Tab` cannot move the focus to such an element. This case was not tried by hand.
+- `Enter` and `Space` on a focused button or other clickable element. The UI library handles them. With the keymap off, `Tab` cannot move the focus to such an element.
 - The text editing keys of the inputs (the commit message, the branch name).
 - `ctrl-c` (copy) and `ctrl-a` (select all) in the diff view.
 

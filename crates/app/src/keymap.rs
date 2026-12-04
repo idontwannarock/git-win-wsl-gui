@@ -358,25 +358,17 @@ mod tests {
     #[test]
     fn the_readme_table_lists_every_action_with_its_default_key_and_regions() {
         let readme = include_str!("../../../README.md");
-        let section = readme.split("\n## ").find(|part| part.starts_with("Keyboard")).unwrap();
-        let documented: Vec<Vec<&str>> = section
-            .lines()
-            .filter(|line| line.starts_with("| `"))
-            .map(|line| line.trim_matches('|').split('|').map(|cell| cell.trim().trim_matches('`')).collect())
-            .collect();
+        let documented: Vec<&str> = readme.lines().filter(|line| line.starts_with("| `")).collect();
 
-        let defaults: Vec<(String, &str, String)> = TABLE
+        let defaults: Vec<String> = TABLE
             .iter()
             .map(|row| {
                 let regions: Vec<&str> = row.regions.iter().map(|region| region.context()).collect();
-                (row.name.to_owned(), row.key, regions.join(", "))
+                format!("| `{}` | `{}` | {} |", row.name, row.key, regions.join(", "))
             })
             .collect();
 
-        assert_eq!(
-            documented,
-            defaults.iter().map(|(name, key, regions)| vec![name.as_str(), *key, regions.as_str()]).collect::<Vec<_>>()
-        );
+        assert_eq!(documented, defaults);
     }
 
     #[test]
