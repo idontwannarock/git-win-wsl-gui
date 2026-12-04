@@ -16,6 +16,19 @@ impl<T> TabList<T> {
         self.active
     }
 
+    pub fn next(&self) -> Option<usize> {
+        self.other(1)
+    }
+
+    pub fn previous(&self) -> Option<usize> {
+        self.other(self.entries.len().saturating_sub(1))
+    }
+
+    fn other(&self, offset: usize) -> Option<usize> {
+        let target = (self.active? + offset) % self.entries.len();
+        (Some(target) != self.active).then_some(target)
+    }
+
     pub fn entry_mut(&mut self, index: usize) -> Option<&mut T> {
         self.entries.get_mut(index)
     }
@@ -181,6 +194,29 @@ mod tests {
         assert!(!list.close_in_favor_of(7, 0));
         assert_eq!(list.entries(), ["a", "b"]);
         assert_eq!(list.active(), Some(1));
+    }
+
+    #[test]
+    fn the_neighbor_of_the_last_tab_is_the_first_and_the_other_way_round() {
+        let mut list = list_of(&["a", "b", "c"]);
+
+        assert_eq!(list.next(), Some(0));
+        list.activate(0);
+        assert_eq!(list.previous(), Some(2));
+        assert_eq!(list.next(), Some(1));
+        list.activate(2);
+        assert_eq!(list.previous(), Some(1));
+    }
+
+    #[test]
+    fn the_only_tab_and_an_empty_list_have_no_neighbor() {
+        let list = list_of(&["a"]);
+        assert_eq!(list.next(), None);
+        assert_eq!(list.previous(), None);
+
+        let empty: TabList<&str> = TabList::new();
+        assert_eq!(empty.next(), None);
+        assert_eq!(empty.previous(), None);
     }
 
     #[test]

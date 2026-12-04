@@ -1,4 +1,4 @@
-use crate::keymap::{FocusNext, FocusPrevious};
+use crate::keymap::{FocusNext, FocusPrevious, TabClose, TabNext, TabOpen, TabPrevious};
 use crate::motion::follow_system;
 use crate::repo_view::{Opened, RepoView};
 use crate::tab_list::TabList;
@@ -164,6 +164,12 @@ impl Shell {
         }
     }
 
+    fn close_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.tabs.active() {
+            self.close(index, window, cx);
+        }
+    }
+
     fn close(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let was_active = self.tabs.active() == Some(index);
         if self.tabs.close(index).is_none() {
@@ -256,6 +262,18 @@ impl Render for Shell {
             .track_focus(&self.focus)
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &FocusPrevious, window, cx| window.focus_prev(cx)))
+            .on_action(cx.listener(|this, _: &TabNext, window, cx| {
+                if let Some(index) = this.tabs.next() {
+                    this.activate(index, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &TabPrevious, window, cx| {
+                if let Some(index) = this.tabs.previous() {
+                    this.activate(index, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &TabClose, window, cx| this.close_active(window, cx)))
+            .on_action(cx.listener(|this, _: &TabOpen, window, cx| this.choose_folder(window, cx)))
             .flex()
             .flex_col()
             .gap_2()
