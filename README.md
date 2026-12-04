@@ -55,18 +55,59 @@ The WSL tests use the distro `Ubuntu`. Set `GITCORE_WSL_DISTRO` to use another d
 
 ## Keyboard
 
-| Key | Action |
-| --- | --- |
-| Tab, Shift+Tab | Move focus in visual order |
-| Up, Down | Select the previous or next row in a focused list |
-| Enter | Check out the selected branch (branch list) |
-| Delete | Delete the selected branch, after a question (branch list) |
-| F2 | Rename the selected local branch (branch list) |
-| Insert | Create a branch at the current commit (branch list) |
-| Space | Stage or unstage the selected file (changes list) |
-| Delete | Discard the selected unstaged file, after a question (changes list, Unstaged) |
+Each key runs one action. A key works only while its region has the focus. The region `Window` works everywhere. These are the default keys:
 
-The focused element has an accent-colored ring. Every v1 action works without a mouse, except the tab bar (see Tabs).
+| Name | Key | Region |
+| --- | --- | --- |
+| `focus.next` | `tab` | Window |
+| `focus.previous` | `shift-tab` | Window |
+| `list.previous` | `up` | BranchList, HistoryList, FilesList, StagedList, UnstagedList |
+| `list.next` | `down` | BranchList, HistoryList, FilesList, StagedList, UnstagedList |
+| `branch.checkout` | `enter` | BranchList |
+| `branch.delete` | `delete` | BranchList |
+| `branch.rename` | `f2` | BranchList |
+| `branch.create` | `insert` | BranchList |
+| `branch.create_here` | `ctrl-b` | BranchList, HistoryList |
+| `working.toggle` | `space` | StagedList, UnstagedList |
+| `working.discard` | `delete` | UnstagedList |
+| `working.discard_all` | `ctrl-shift-d` | UnstagedList |
+| `working.remove_untracked` | `ctrl-shift-u` | UnstagedList |
+
+- `focus.next` and `focus.previous` move the focus in visual order. The focused element has an accent-colored ring.
+- `list.previous` and `list.next` select the previous or next row.
+- `branch.checkout` checks out the selected branch. `branch.delete` deletes it, after a question. `branch.rename` renames the selected local branch. `branch.create` creates a branch at the current commit.
+- `branch.create_here` creates a branch at the selected branch (local or remote) in the branch list, and at the selected commit in the history list. It opens the same box as `Create branch here` in the right-click menu.
+- `working.toggle` stages or unstages the selected file. `working.discard` discards the selected unstaged file, after a question.
+- `working.discard_all` and `working.remove_untracked` open the same question as `Discard all changes` and `Remove all untracked files` in the Unstaged header menu. Nothing is lost before you confirm.
+
+The menu items `Discard this hunk` and `Discard selected lines` have no key yet.
+
+The regions are: `BranchList` (the branch panel), `HistoryList` (the commit history), `FilesList` (the files of the selected commit), `StagedList` and `UnstagedList` (the two lists of the Changes tab). The other sections of this file name the default keys. If you changed or removed a key, use the right-click menu instead.
+
+### Change the keys
+
+Create the file `%LOCALAPPDATA%\git-win-wsl-gui\keymap.txt`. The app reads it at start, so restart the app after a change. The app never writes this file. One line holds `name = key`:
+
+```
+enabled = true
+branch.checkout = f3
+working.discard = none
+```
+
+- A key is one key with the modifiers `ctrl`, `alt`, and `shift` in front, joined by `-`: `ctrl-shift-d`. The letter case and the order of the modifiers do not matter. The key is `a` to `z`, `0` to `9`, `f1` to `f12`, `up`, `down`, `left`, `right`, `enter`, `space`, `tab`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `escape`, or `backspace`. A sequence of keys is not possible.
+- `name = none` removes the key of that action.
+- A name has one key for all its regions. A key may not appear twice in `Window` and a region, or twice in one region. You can swap two keys (`branch.checkout = f2` and `branch.rename = enter`).
+- A line that the app cannot use (an unknown name or key) is ignored: the action keeps the key it had before that line. A line that clashes with another key is the exception: its action goes back to its default key. The app writes the reason to `app.log` (see Debug log). The app does not stop. Blank lines and lines that start with `#` are skipped.
+- A line with the same name twice: the last good line counts.
+
+### Turn all keys off
+
+`enabled = false` turns off every key of the table above, `Tab` and `Shift+Tab` included. The navigation keys of the diff view (arrows, `PageUp`, `PageDown`, `Home`, `End`) are off too. The app then works with the mouse only. Any value other than `true` or `false` is ignored, and the keys stay on.
+
+These keys stay on, because the app cannot turn them off or they are not navigation:
+- `Enter` and `Space` on a focused button or other clickable element. The UI library handles them. With the keymap off, `Tab` cannot move the focus to such an element.
+- The text editing keys of the inputs (the commit message, the branch name).
+- `ctrl-c` (copy) and `ctrl-a` (select all) in the diff view.
 
 ## Tabs
 
@@ -138,6 +179,7 @@ The app writes a log to `%LOCALAPPDATA%\git-win-wsl-gui\app.log`. The log lists:
 
 - each `git` command with its exit code, its run time, and the start of its error text,
 - errors from the commit history reader,
+- the keymap at start: the number of actions, keys on or off, and one line per ignored line of `keymap.txt`,
 - panics, with a backtrace.
 
 When the file grows past 10 MB, the app renames it to `app.log.old` and starts a new file. The log can hold parts of your commit messages and paths.

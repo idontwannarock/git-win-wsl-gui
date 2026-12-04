@@ -356,6 +356,22 @@ mod tests {
     }
 
     #[test]
+    fn the_readme_table_lists_every_action_with_its_default_key_and_regions() {
+        let readme = include_str!("../../../README.md");
+        let documented: Vec<&str> = readme.lines().filter(|line| line.starts_with("| `")).collect();
+
+        let defaults: Vec<String> = TABLE
+            .iter()
+            .map(|row| {
+                let regions: Vec<&str> = row.regions.iter().map(|region| region.context()).collect();
+                format!("| `{}` | `{}` | {} |", row.name, row.key, regions.join(", "))
+            })
+            .collect();
+
+        assert_eq!(documented, defaults);
+    }
+
+    #[test]
     fn every_region_has_its_own_context_that_gpui_parses() {
         let regions = [
             Region::Window,
