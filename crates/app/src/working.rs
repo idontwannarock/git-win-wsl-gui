@@ -2,7 +2,8 @@ use crate::detail::{Load, file_row, name_and_folder};
 use crate::repo_view::RepoView;
 use crate::keyboard::{ListNav, Step, list_region, stepped};
 use crate::keymap::{
-    ListNext, ListPrevious, Region, WorkingDiscard, WorkingDiscardAll, WorkingRemoveUntracked, WorkingToggle,
+    DiffDiscardHunk, DiffDiscardLines, ListNext, ListPrevious, Region, WorkingDiscard, WorkingDiscardAll,
+    WorkingRemoveUntracked, WorkingToggle,
 };
 use gitcore::diff::worktree_file_patch;
 use gitcore::exec::CommandError;
@@ -77,6 +78,11 @@ fn patch_side(side: DiffSide) -> PatchSide {
         DiffSide::Original => PatchSide::Old,
         DiffSide::Modified => PatchSide::New,
     }
+}
+
+fn hunk_patch_at(patch_text: &str, side: DiffSide, line: usize) -> Option<String> {
+    let index = hunk_at(patch_text, patch_side(side), line)?;
+    hunk_patch(patch_text, index)
 }
 
 #[derive(Default)]
@@ -307,8 +313,16 @@ impl Working {
     fn hovered_hunk(&self) -> Option<(WorkingFile, String)> {
         let file = self.selected_restorable()?;
         let position = self.hovered.line().filter(|position| position.path() == file.path.as_str())?;
-        let index = hunk_at(&self.patch_text, patch_side(position.side()), position.line())?;
-        let patch = hunk_patch(&self.patch_text, index)?;
+        let patch = hunk_patch_at(&self.patch_text, position.side(), position.line())?;
+        Some((file.clone(), patch))
+    }
+
+    fn selected_hunk(&self, range: &DiffLineRange) -> Option<(WorkingFile, String)> {
+        let file = self.selected_restorable()?;
+        if range.path() != file.path.as_str() {
+            return None;
+        }
+        let patch = hunk_patch_at(&self.patch_text, range.side(), range.start())?;
         Some((file.clone(), patch))
     }
 
@@ -581,7 +595,7 @@ impl RepoView {
         working.hovered_hunk()
     }
 
-    pub fn selected_lines_patch(&self, cx: &App) -> Option<(WorkingFile, String)> {
+    fn selected_range(&self, cx: &App) -> Option<DiffLineRange> {
         let working = &self.graph()?.working;
         if working.busy() {
             return None;
@@ -589,8 +603,29 @@ impl RepoView {
         let Some(Load::Ready(state)) = &working.patch else {
             return None;
         };
-        let range = state.read(cx).selected_lines()?;
-        working.selected_change_lines(&range)
+        state.read(cx).selected_lines()
+    }
+
+    pub fn selected_lines_patch(&self, cx: &App) -> Option<(WorkingFile, String)> {
+        let range = self.selected_range(cx)?;
+        self.graph()?.working.selected_change_lines(&range)
+    }
+
+    fn selected_hunk_patch(&self, cx: &App) -> Option<(WorkingFile, String)> {
+        let range = self.selected_range(cx)?;
+        self.graph()?.working.selected_hunk(&range)
+    }
+
+    pub fn ask_discard_selected_hunk(&mut self, cx: &mut Context<Self>) {
+        if let Some(picked) = self.selected_hunk_patch(cx) {
+            self.ask_discard_patch(picked, PatchPart::Hunk, cx);
+        }
+    }
+
+    pub fn ask_discard_selected_lines(&mut self, cx: &mut Context<Self>) {
+        if let Some(picked) = self.selected_lines_patch(cx) {
+            self.ask_discard_patch(picked, PatchPart::Lines, cx);
+        }
     }
 
     fn ask_discard_patch(&mut self, picked: (WorkingFile, String), part: PatchPart, cx: &mut Context<Self>) {
@@ -1042,6 +1077,9 @@ pub fn changes_view(working: &Working, cx: &mut Context<RepoView>) -> AnyElement
             div()
                 .id("working-diff")
                 .size_full()
+                .key_context(Region::DiffView.context())
+                .on_action(cx.listener(|this, _: &DiffDiscardHunk, _, cx| this.ask_discard_selected_hunk(cx)))
+                .on_action(cx.listener(|this, _: &DiffDiscardLines, _, cx| this.ask_discard_selected_lines(cx)))
                 .child(Diff::new(state).size_full().on_line_hover(move |position, _, cx| {
                     let position = position.cloned();
                     hovering.update(cx, |this, _| this.set_hovered_line(position));
@@ -1187,6 +1225,36 @@ mod tests {
             oid: oid.map(|text| gitcore::log::Oid::parse(text).unwrap()),
             ..Branch::default()
         }
+    }
+
+    const TWO_HUNKS: &str = "diff --git a/a.txt b/a.txt\n\
+index 1111111..2222222 100644\n\
+--- a/a.txt\n\
++++ b/a.txt\n\
+@@ -1,3 +1,3 @@\n\
+ one\n\
+-two\n\
++TWO\n\
+ three\n\
+@@ -20,3 +20,3 @@\n\
+ twenty\n\
+-x\n\
++X\n\
+ y\n";
+
+    #[test]
+    fn a_line_of_the_second_hunk_gives_the_patch_of_the_second_hunk_only() {
+        for side in [DiffSide::Modified, DiffSide::Original] {
+            let patch = hunk_patch_at(TWO_HUNKS, side, 21).unwrap();
+
+            assert!(patch.contains("@@ -20,3 +20,3 @@"), "{patch}");
+            assert!(!patch.contains("@@ -1,3 +1,3 @@"), "{patch}");
+        }
+    }
+
+    #[test]
+    fn a_line_outside_every_hunk_gives_no_patch() {
+        assert_eq!(hunk_patch_at(TWO_HUNKS, DiffSide::Modified, 10), None);
     }
 
     const FIRST: &str = "1111111111111111111111111111111111111111";

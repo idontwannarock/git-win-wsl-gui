@@ -19,6 +19,8 @@ actions!(
         WorkingDiscard,
         WorkingDiscardAll,
         WorkingRemoveUntracked,
+        DiffDiscardHunk,
+        DiffDiscardLines,
     ]
 );
 
@@ -30,6 +32,7 @@ pub enum Region {
     FilesList,
     StagedList,
     UnstagedList,
+    DiffView,
 }
 
 impl Region {
@@ -41,6 +44,7 @@ impl Region {
             Self::FilesList => "FilesList",
             Self::StagedList => "StagedList",
             Self::UnstagedList => "UnstagedList",
+            Self::DiffView => "DiffView",
         }
     }
 }
@@ -119,6 +123,18 @@ const TABLE: &[Row] = &[
         action: || Box::new(WorkingRemoveUntracked),
         key: "ctrl-shift-u",
         regions: &[Region::UnstagedList],
+    },
+    Row {
+        name: "diff.discard_hunk",
+        action: || Box::new(DiffDiscardHunk),
+        key: "ctrl-shift-h",
+        regions: &[Region::DiffView],
+    },
+    Row {
+        name: "diff.discard_lines",
+        action: || Box::new(DiffDiscardLines),
+        key: "ctrl-shift-l",
+        regions: &[Region::DiffView],
     },
 ];
 
@@ -538,6 +554,7 @@ mod tests {
             Region::FilesList,
             Region::StagedList,
             Region::UnstagedList,
+            Region::DiffView,
         ];
 
         for (index, region) in regions.iter().enumerate() {
@@ -627,6 +644,12 @@ mod tests {
         assert_eq!(key(&keymap, "branch.create_here").as_deref(), Some("ctrl-b"));
         let create_here = TABLE.iter().find(|row| row.name == "branch.create_here").unwrap();
         assert_eq!(create_here.regions, [Region::BranchList, Region::HistoryList]);
+        assert_eq!(key(&keymap, "diff.discard_hunk").as_deref(), Some("ctrl-shift-h"));
+        assert_eq!(key(&keymap, "diff.discard_lines").as_deref(), Some("ctrl-shift-l"));
+        for name in ["diff.discard_hunk", "diff.discard_lines"] {
+            let row = TABLE.iter().find(|row| row.name == name).unwrap();
+            assert_eq!(row.regions, [Region::DiffView], "{name}");
+        }
     }
 
     #[test]

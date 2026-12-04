@@ -72,6 +72,8 @@ Each key runs one action. A key works only while its region has the focus. The r
 | `working.discard` | `delete` | UnstagedList |
 | `working.discard_all` | `ctrl-shift-d` | UnstagedList |
 | `working.remove_untracked` | `ctrl-shift-u` | UnstagedList |
+| `diff.discard_hunk` | `ctrl-shift-h` | DiffView |
+| `diff.discard_lines` | `ctrl-shift-l` | DiffView |
 
 - `focus.next` and `focus.previous` move the focus in visual order. The focused element has an accent-colored ring.
 - `list.previous` and `list.next` select the previous or next row.
@@ -80,9 +82,9 @@ Each key runs one action. A key works only while its region has the focus. The r
 - `working.toggle` stages or unstages the selected file. `working.discard` discards the selected unstaged file, after a question.
 - `working.discard_all` and `working.remove_untracked` open the same question as `Discard all changes` and `Remove all untracked files` in the Unstaged header menu. Nothing is lost before you confirm.
 
-The menu items `Discard this hunk` and `Discard selected lines` have no key yet.
+`diff.discard_lines` discards the selected lines of the diff, after a question. `diff.discard_hunk` discards the hunk that holds the first selected line, after a question. Both do nothing without a selection, while a git command runs, and for a file that cannot be restored. They work like `Discard selected lines` and `Discard this hunk` in the right-click menu of the diff; the menu item `Discard this hunk` still uses the hunk under the mouse pointer. Select lines first: press and drag on the line numbers, or hold `Shift` and press the up or down key. A click and a drag over the text select no line, so the keys do nothing then.
 
-The regions are: `BranchList` (the branch panel), `HistoryList` (the commit history), `FilesList` (the files of the selected commit), `StagedList` and `UnstagedList` (the two lists of the Changes tab). The other sections of this file name the default keys. If you changed or removed a key, use the right-click menu instead.
+The regions are: `BranchList` (the branch panel), `HistoryList` (the commit history), `FilesList` (the files of the selected commit), `StagedList` and `UnstagedList` (the two lists of the Changes tab), `DiffView` (the diff of the Changes tab). The other sections of this file name the default keys. If you changed or removed a key, use the right-click menu instead.
 
 ### Change the keys
 
