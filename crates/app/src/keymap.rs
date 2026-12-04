@@ -21,6 +21,10 @@ actions!(
         WorkingRemoveUntracked,
         WorkingDiscardHunk,
         WorkingDiscardLines,
+        TabNext,
+        TabPrevious,
+        TabClose,
+        TabOpen,
     ]
 );
 
@@ -136,6 +140,15 @@ const TABLE: &[Row] = &[
         key: "ctrl-shift-l",
         regions: &[Region::ChangesDiff],
     },
+    Row { name: "tab.next", action: || Box::new(TabNext), key: "ctrl-tab", regions: &[Region::Window] },
+    Row {
+        name: "tab.previous",
+        action: || Box::new(TabPrevious),
+        key: "ctrl-shift-tab",
+        regions: &[Region::Window],
+    },
+    Row { name: "tab.close", action: || Box::new(TabClose), key: "ctrl-w", regions: &[Region::Window] },
+    Row { name: "tab.open", action: || Box::new(TabOpen), key: "ctrl-t", regions: &[Region::Window] },
 ];
 
 const MODIFIERS: [&str; 3] = ["ctrl", "alt", "shift"];
@@ -649,6 +662,22 @@ mod tests {
         for name in ["working.discard_hunk", "working.discard_lines"] {
             let row = TABLE.iter().find(|row| row.name == name).unwrap();
             assert_eq!(row.regions, [Region::ChangesDiff], "{name}");
+        }
+    }
+
+    #[test]
+    fn the_tab_actions_have_browser_keys_in_the_window_region() {
+        let keymap = decode("");
+
+        for (name, expected) in [
+            ("tab.next", "ctrl-tab"),
+            ("tab.previous", "ctrl-shift-tab"),
+            ("tab.close", "ctrl-w"),
+            ("tab.open", "ctrl-t"),
+        ] {
+            assert_eq!(key(&keymap, name).as_deref(), Some(expected), "{name}");
+            let row = TABLE.iter().find(|row| row.name == name).unwrap();
+            assert_eq!(row.regions, [Region::Window], "{name}");
         }
     }
 

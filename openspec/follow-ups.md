@@ -18,7 +18,7 @@ Open work found while building `v1-core` (archived in `openspec/changes/archive/
 - [ ] 8.14 `wsl.exe` writes its own errors to stdout in UTF-16LE, so the UI shows an empty error for an unknown distro. Fold this into 8.4.
 - [ ] 8.15 Opening an untrusted folder runs its `core.fsmonitor`, and later its hooks. This is the behavior of Git itself. Decide whether to add a trust prompt.
 - [ ] 8.16 Design cleanup from the review: one status badge and one `patch_paths` rule instead of two, one diff panel `match` instead of two, one test repository helper instead of four, and `GITGUI_BENCH` outside the shipped `RepoView`.
-- [ ] 8.17 Keyboard shortcuts for tabs: `Ctrl+Tab` and `Ctrl+Shift+Tab` to switch, `Ctrl+W` to close, `Ctrl+T` to open, and maybe `Ctrl+1` to `Ctrl+9`. Until then the tab bar is mouse-only; check whether the Tab key reaches it.
+- [x] 8.17 Done in `tab-keys`: `tab.next` = `ctrl-tab`, `tab.previous` = `ctrl-shift-tab` (both wrap around), `tab.close` = `ctrl-w`, `tab.open` = `ctrl-t`, in the region `Window` of the keymap. Open: `Ctrl+1` to `Ctrl+9` (jump to a tab) was not added; the default chords and the folder picker of `tab.open` were not tried by hand (the tool cannot press a modifier, and a native dialog does not show in its screenshot); the keys were not checked against the keys of Windows (8.40).
 - [ ] 8.18 Drag a tab to reorder the tab bar.
 - [ ] 8.19 Mark a background tab that has changes. This needs a status read for background tabs; decide how often.
 - [ ] 8.20 Drop the loaded history of tabs that were not active for a long time, to save memory. Reload it on activation.

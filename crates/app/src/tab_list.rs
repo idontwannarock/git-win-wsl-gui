@@ -16,6 +16,12 @@ impl<T> TabList<T> {
         self.active
     }
 
+    pub fn neighbor(&self, step: isize) -> Option<usize> {
+        let count = isize::try_from(self.entries.len()).ok().filter(|count| *count > 0)?;
+        let active = isize::try_from(self.active?).ok()?;
+        usize::try_from((active + step).rem_euclid(count)).ok()
+    }
+
     pub fn entry_mut(&mut self, index: usize) -> Option<&mut T> {
         self.entries.get_mut(index)
     }
@@ -181,6 +187,28 @@ mod tests {
         assert!(!list.close_in_favor_of(7, 0));
         assert_eq!(list.entries(), ["a", "b"]);
         assert_eq!(list.active(), Some(1));
+    }
+
+    #[test]
+    fn the_neighbor_of_the_last_tab_is_the_first_and_the_other_way_round() {
+        let mut list = list_of(&["a", "b", "c"]);
+
+        assert_eq!(list.neighbor(1), Some(0));
+        list.activate(0);
+        assert_eq!(list.neighbor(-1), Some(2));
+        assert_eq!(list.neighbor(1), Some(1));
+        list.activate(2);
+        assert_eq!(list.neighbor(-1), Some(1));
+    }
+
+    #[test]
+    fn the_neighbor_of_the_only_tab_is_itself_and_an_empty_list_has_none() {
+        let list = list_of(&["a"]);
+        assert_eq!(list.neighbor(1), Some(0));
+        assert_eq!(list.neighbor(-1), Some(0));
+
+        let empty: TabList<&str> = TabList::new();
+        assert_eq!(empty.neighbor(1), None);
     }
 
     #[test]

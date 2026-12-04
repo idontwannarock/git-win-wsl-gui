@@ -74,6 +74,10 @@ Each key runs one action. A key works only while its region has the focus. The r
 | `working.remove_untracked` | `ctrl-shift-u` | UnstagedList |
 | `working.discard_hunk` | `ctrl-shift-h` | ChangesDiff |
 | `working.discard_lines` | `ctrl-shift-l` | ChangesDiff |
+| `tab.next` | `ctrl-tab` | Window |
+| `tab.previous` | `ctrl-shift-tab` | Window |
+| `tab.close` | `ctrl-w` | Window |
+| `tab.open` | `ctrl-t` | Window |
 
 - `focus.next` and `focus.previous` move the focus in visual order. The focused element has an accent-colored ring.
 - `list.previous` and `list.next` select the previous or next row.
@@ -126,7 +130,7 @@ Each tab holds one repository. Press `+` to open a repository in a new tab. Clic
 - When you close a tab, the commit message you typed in it is lost. The app does not ask.
 - The app saves the open tabs in `%LOCALAPPDATA%\git-win-wsl-gui\tabs.txt` and opens them again at the next start. A tab reads its repository when you first show it.
 
-The tab bar works with the mouse only. Keyboard shortcuts for tabs are not available yet.
+Keys for tabs (see Keyboard): `tab.next` and `tab.previous` switch to the next or previous tab and wrap around at the ends, `tab.close` closes the active tab, and `tab.open` opens the folder picker like the `+` button. They work wherever the focus is. `tab.close` asks no question, like the `×` button.
 
 ## Window
 
