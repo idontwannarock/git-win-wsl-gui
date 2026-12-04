@@ -99,6 +99,9 @@ working.discard = none
 - A name has one key for all its regions. A key may not appear twice in `Window` and a region, or twice in one region. You can swap two keys (`branch.checkout = f2` and `branch.rename = enter`).
 - A line that the app cannot use (an unknown name or key) is ignored: the action keeps the key it had before that line. A line that clashes with another key is the exception: its action goes back to its default key. The app writes the reason to `app.log` (see Debug log). The app does not stop. Blank lines and lines that start with `#` are skipped.
 - A line with the same name twice: the last good line counts.
+- A key that you changed and that a UI library also binds (for example `escape`, which the right-click menu and the inputs use) stays bound. The app writes one line to `app.log` that names the contexts of the library. Both can run, so the result depends on where the focus is. The default keys give no such line.
+- Windows takes some chords before the app sees them, for example `alt-f4`, `alt-tab`, `ctrl-alt-delete`, and every chord with the Windows key. A key of the table with such a chord may never reach the app. The app does not check this.
+- While a right-click menu is open, the menu uses `enter`, `escape`, and the arrows. Another key of the table can still reach the list behind the menu (tried: `Delete` opens the delete question).
 
 ### Turn all keys off
 
@@ -107,7 +110,7 @@ working.discard = none
 These keys stay on, because the app cannot turn them off or they are not navigation:
 - `Enter` and `Space` on a focused button or other clickable element. The UI library handles them. With the keymap off, `Tab` cannot move the focus to such an element.
 - The text editing keys of the inputs (the commit message, the branch name).
-- `ctrl-c` (copy) and `ctrl-a` (select all) in the diff view.
+- `ctrl-c` (copy) and `ctrl-a` (select all) in the diff view, and `ctrl-c` (copy) of the window.
 
 ## Tabs
 
