@@ -4,8 +4,8 @@ Follow-up 8.39. `Discard this hunk` and `Discard selected lines` (right-click me
 
 ## What Changes
 
-- New region `DiffView` (the diff of the Changes tab) in the keymap, with two actions: `diff.discard_hunk` = `ctrl-shift-h` and `diff.discard_lines` = `ctrl-shift-l`.
-- The target of `diff.discard_hunk` from the keyboard is the hunk that holds the first selected line of the diff. The key does nothing without a selection. The menu item still acts on the hunk under the pointer.
+- New region `ChangesDiff` (the diff of the Changes tab) in the keymap, with two actions: `working.discard_hunk` = `ctrl-shift-h` and `working.discard_lines` = `ctrl-shift-l`.
+- The target of `working.discard_hunk` from the keyboard is the hunk that holds the earlier end of the selection of the diff. The key does nothing without a selection. The menu item still acts on the hunk under the pointer.
 - Both keys ask the same question as the menu items, and refuse while a git command runs and for a file that cannot be restored (same rules as the menu items).
 - The README table gets the two rows.
 

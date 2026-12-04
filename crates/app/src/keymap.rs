@@ -19,8 +19,8 @@ actions!(
         WorkingDiscard,
         WorkingDiscardAll,
         WorkingRemoveUntracked,
-        DiffDiscardHunk,
-        DiffDiscardLines,
+        WorkingDiscardHunk,
+        WorkingDiscardLines,
     ]
 );
 
@@ -32,7 +32,7 @@ pub enum Region {
     FilesList,
     StagedList,
     UnstagedList,
-    DiffView,
+    ChangesDiff,
 }
 
 impl Region {
@@ -44,7 +44,7 @@ impl Region {
             Self::FilesList => "FilesList",
             Self::StagedList => "StagedList",
             Self::UnstagedList => "UnstagedList",
-            Self::DiffView => "DiffView",
+            Self::ChangesDiff => "ChangesDiff",
         }
     }
 }
@@ -125,16 +125,16 @@ const TABLE: &[Row] = &[
         regions: &[Region::UnstagedList],
     },
     Row {
-        name: "diff.discard_hunk",
-        action: || Box::new(DiffDiscardHunk),
+        name: "working.discard_hunk",
+        action: || Box::new(WorkingDiscardHunk),
         key: "ctrl-shift-h",
-        regions: &[Region::DiffView],
+        regions: &[Region::ChangesDiff],
     },
     Row {
-        name: "diff.discard_lines",
-        action: || Box::new(DiffDiscardLines),
+        name: "working.discard_lines",
+        action: || Box::new(WorkingDiscardLines),
         key: "ctrl-shift-l",
-        regions: &[Region::DiffView],
+        regions: &[Region::ChangesDiff],
     },
 ];
 
@@ -554,7 +554,7 @@ mod tests {
             Region::FilesList,
             Region::StagedList,
             Region::UnstagedList,
-            Region::DiffView,
+            Region::ChangesDiff,
         ];
 
         for (index, region) in regions.iter().enumerate() {
@@ -644,11 +644,11 @@ mod tests {
         assert_eq!(key(&keymap, "branch.create_here").as_deref(), Some("ctrl-b"));
         let create_here = TABLE.iter().find(|row| row.name == "branch.create_here").unwrap();
         assert_eq!(create_here.regions, [Region::BranchList, Region::HistoryList]);
-        assert_eq!(key(&keymap, "diff.discard_hunk").as_deref(), Some("ctrl-shift-h"));
-        assert_eq!(key(&keymap, "diff.discard_lines").as_deref(), Some("ctrl-shift-l"));
-        for name in ["diff.discard_hunk", "diff.discard_lines"] {
+        assert_eq!(key(&keymap, "working.discard_hunk").as_deref(), Some("ctrl-shift-h"));
+        assert_eq!(key(&keymap, "working.discard_lines").as_deref(), Some("ctrl-shift-l"));
+        for name in ["working.discard_hunk", "working.discard_lines"] {
             let row = TABLE.iter().find(|row| row.name == name).unwrap();
-            assert_eq!(row.regions, [Region::DiffView], "{name}");
+            assert_eq!(row.regions, [Region::ChangesDiff], "{name}");
         }
     }
 

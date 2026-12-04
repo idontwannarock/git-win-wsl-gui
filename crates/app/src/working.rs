@@ -2,7 +2,7 @@ use crate::detail::{Load, file_row, name_and_folder};
 use crate::repo_view::RepoView;
 use crate::keyboard::{ListNav, Step, list_region, stepped};
 use crate::keymap::{
-    DiffDiscardHunk, DiffDiscardLines, ListNext, ListPrevious, Region, WorkingDiscard, WorkingDiscardAll,
+    WorkingDiscardHunk, WorkingDiscardLines, ListNext, ListPrevious, Region, WorkingDiscard, WorkingDiscardAll,
     WorkingRemoveUntracked, WorkingToggle,
 };
 use gitcore::diff::worktree_file_patch;
@@ -80,8 +80,8 @@ fn patch_side(side: DiffSide) -> PatchSide {
     }
 }
 
-fn hunk_patch_at(patch_text: &str, side: DiffSide, line: usize) -> Option<String> {
-    let index = hunk_at(patch_text, patch_side(side), line)?;
+fn hunk_patch_at(patch_text: &str, ends: &[(DiffSide, usize)]) -> Option<String> {
+    let index = ends.iter().filter_map(|&(side, line)| hunk_at(patch_text, patch_side(side), line)).min()?;
     hunk_patch(patch_text, index)
 }
 
@@ -310,27 +310,25 @@ impl Working {
         self.selected_unstaged().filter(|file| file.can_restore())
     }
 
+    fn restorable_at(&self, path: &str) -> Option<&WorkingFile> {
+        self.selected_restorable().filter(|file| file.path == path)
+    }
+
     fn hovered_hunk(&self) -> Option<(WorkingFile, String)> {
-        let file = self.selected_restorable()?;
-        let position = self.hovered.line().filter(|position| position.path() == file.path.as_str())?;
-        let patch = hunk_patch_at(&self.patch_text, position.side(), position.line())?;
+        let position = self.hovered.line()?;
+        let file = self.restorable_at(position.path())?;
+        let patch = hunk_patch_at(&self.patch_text, &[(position.side(), position.line())])?;
         Some((file.clone(), patch))
     }
 
     fn selected_hunk(&self, range: &DiffLineRange) -> Option<(WorkingFile, String)> {
-        let file = self.selected_restorable()?;
-        if range.path() != file.path.as_str() {
-            return None;
-        }
-        let patch = hunk_patch_at(&self.patch_text, range.side(), range.start())?;
-        Some((file.clone(), patch))
+        let file = self.restorable_at(range.path())?;
+        let ends = [(range.side(), range.start()), (range.end_side(), range.end())];
+        Some((file.clone(), hunk_patch_at(&self.patch_text, &ends)?))
     }
 
     fn selected_change_lines(&self, range: &DiffLineRange) -> Option<(WorkingFile, String)> {
-        let file = self.selected_restorable()?;
-        if range.path() != file.path.as_str() {
-            return None;
-        }
+        let file = self.restorable_at(range.path())?;
         let span = LineSpan {
             start_side: patch_side(range.side()),
             start: range.start(),
@@ -611,18 +609,16 @@ impl RepoView {
         self.graph()?.working.selected_change_lines(&range)
     }
 
-    fn selected_hunk_patch(&self, cx: &App) -> Option<(WorkingFile, String)> {
-        let range = self.selected_range(cx)?;
-        self.graph()?.working.selected_hunk(&range)
-    }
-
-    pub fn ask_discard_selected_hunk(&mut self, cx: &mut Context<Self>) {
-        if let Some(picked) = self.selected_hunk_patch(cx) {
+    fn ask_discard_selected_hunk(&mut self, cx: &mut Context<Self>) {
+        let picked = self
+            .selected_range(cx)
+            .and_then(|range| self.graph()?.working.selected_hunk(&range));
+        if let Some(picked) = picked {
             self.ask_discard_patch(picked, PatchPart::Hunk, cx);
         }
     }
 
-    pub fn ask_discard_selected_lines(&mut self, cx: &mut Context<Self>) {
+    fn ask_discard_selected_lines(&mut self, cx: &mut Context<Self>) {
         if let Some(picked) = self.selected_lines_patch(cx) {
             self.ask_discard_patch(picked, PatchPart::Lines, cx);
         }
@@ -1074,16 +1070,19 @@ pub fn changes_view(working: &Working, cx: &mut Context<RepoView>) -> AnyElement
         Some(Load::Ready(state)) => {
             let view = cx.entity();
             let hovering = view.clone();
-            div()
-                .id("working-diff")
+            let keyed = div()
                 .size_full()
-                .key_context(Region::DiffView.context())
-                .on_action(cx.listener(|this, _: &DiffDiscardHunk, _, cx| this.ask_discard_selected_hunk(cx)))
-                .on_action(cx.listener(|this, _: &DiffDiscardLines, _, cx| this.ask_discard_selected_lines(cx)))
+                .key_context(Region::ChangesDiff.context())
+                .on_action(cx.listener(|this, _: &WorkingDiscardHunk, _, cx| this.ask_discard_selected_hunk(cx)))
+                .on_action(cx.listener(|this, _: &WorkingDiscardLines, _, cx| this.ask_discard_selected_lines(cx)))
                 .child(Diff::new(state).size_full().on_line_hover(move |position, _, cx| {
                     let position = position.cloned();
                     hovering.update(cx, |this, _| this.set_hovered_line(position));
-                }))
+                }));
+            div()
+                .id("working-diff")
+                .size_full()
+                .child(keyed)
                 .context_menu(discard_diff_menu(view))
                 .into_any_element()
         }
@@ -1245,7 +1244,7 @@ index 1111111..2222222 100644\n\
     #[test]
     fn a_line_of_the_second_hunk_gives_the_patch_of_the_second_hunk_only() {
         for side in [DiffSide::Modified, DiffSide::Original] {
-            let patch = hunk_patch_at(TWO_HUNKS, side, 21).unwrap();
+            let patch = hunk_patch_at(TWO_HUNKS, &[(side, 21)]).unwrap();
 
             assert!(patch.contains("@@ -20,3 +20,3 @@"), "{patch}");
             assert!(!patch.contains("@@ -1,3 +1,3 @@"), "{patch}");
@@ -1254,7 +1253,28 @@ index 1111111..2222222 100644\n\
 
     #[test]
     fn a_line_outside_every_hunk_gives_no_patch() {
-        assert_eq!(hunk_patch_at(TWO_HUNKS, DiffSide::Modified, 10), None);
+        assert_eq!(hunk_patch_at(TWO_HUNKS, &[(DiffSide::Modified, 10)]), None);
+    }
+
+    #[test]
+    fn a_selection_that_crosses_sides_gives_the_first_hunk_whichever_end_is_the_anchor() {
+        let ends = [(DiffSide::Modified, 21), (DiffSide::Original, 2)];
+
+        for ends in [ends, [ends[1], ends[0]]] {
+            let patch = hunk_patch_at(TWO_HUNKS, &ends).unwrap();
+
+            assert!(patch.contains("@@ -1,3 +1,3 @@"), "{patch}");
+            assert!(!patch.contains("@@ -20,3 +20,3 @@"), "{patch}");
+        }
+    }
+
+    #[test]
+    fn a_selection_with_one_end_outside_every_hunk_uses_the_other_end() {
+        let ends = [(DiffSide::Modified, 10), (DiffSide::Modified, 21)];
+
+        let patch = hunk_patch_at(TWO_HUNKS, &ends).unwrap();
+
+        assert!(patch.contains("@@ -20,3 +20,3 @@"), "{patch}");
     }
 
     const FIRST: &str = "1111111111111111111111111111111111111111";
