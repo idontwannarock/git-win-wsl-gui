@@ -7,9 +7,10 @@
 ## 2. Slice: README and follow-up
 
 - [x] 2.1 README Keyboard section: the log line for a changed key that a library binds; the keys of Windows that the app may never receive; the right-click menu note; `ctrl-c` of the library `Root` stays on with the keymap off. The test of the table stays green.
-- [ ] 2.2 `openspec/follow-ups.md`: 8.40 keeps only what is open.
+- [x] 2.2 `openspec/follow-ups.md`: 8.40 keeps only what is open.
+- [x] 2.3 Review fixes (correctness and design lenses): no line while the keymap is off; a line of `keymap.txt` that repeats the default key is not a changed key; a library binding with `NoAction`, and the `Tab` and `Shift+Tab` of `Root` that the app unbinds, are skipped; `library_key` builds the key through `normalized` (one normal form) and returns a named type `LibraryKey`; the README and follow-up 8.40 wording. Red first: 2 of 3 new tests failed (the third was not selected by the test filter); green: 193 app tests passed, clippy clean.
 
 ## 3. Slice: check by hand
 
-- [x] 3.1 Result in design D1 (hand check). Debug exe, `rd-repo`, a `keymap.txt` with `branch.rename = enter`: `app.log` has the line. Open the right-click menu of a branch row and press `Down`, `Enter`, `Delete`: write what the menu and the list do (answers the risk of D1). Write the result in design D1.
+- [x] 3.1 Result in design D1 (hand check). Debug exe, `rd-repo`, a `keymap.txt` with `branch.rename = escape` (`enter` would clash with `branch.checkout` inside the app and the app would ignore the line): `app.log` has the line. Open the right-click menu of a branch row and press `Down` and `Delete`: what the menu and the list do answers the risk of D1. `Enter` was not pressed. The result is in design, "Results of the hand check".
 - [x] 3.2 Results: 190 app tests and 312 gitcore tests passed; clippy clean; `cargo build --release` finished; `openspec validate --specs` 10 passed. `cargo test`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo build --release`, `openspec validate --specs`, then archive.
