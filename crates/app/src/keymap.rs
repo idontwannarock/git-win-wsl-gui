@@ -334,6 +334,70 @@ pub fn key_bindings(keymap: &Keymap, cx: &App) -> Vec<KeyBinding> {
     bindings
 }
 
+#[derive(Debug, PartialEq)]
+struct LibraryKey {
+    context: String,
+    key: String,
+}
+
+fn library_key(binding: &KeyBinding) -> Option<LibraryKey> {
+    let [stroke] = binding.keystrokes() else {
+        return None;
+    };
+    let stroke = stroke.inner();
+    let modifiers = &stroke.modifiers;
+    if modifiers.platform || modifiers.function || binding.action().partial_eq(&NoAction) {
+        return None;
+    }
+    let mut raw = String::new();
+    for (pressed, name) in [(modifiers.control, "ctrl-"), (modifiers.alt, "alt-"), (modifiers.shift, "shift-")] {
+        if pressed {
+            raw.push_str(name);
+        }
+    }
+    raw.push_str(&stroke.key);
+    let key = normalized(&raw)?;
+    let context = binding
+        .predicate()
+        .map_or_else(|| "any context".to_owned(), |predicate| predicate.to_string());
+    if context == "Root" && ROOT_FOCUS.contains(&key.as_str()) {
+        return None;
+    }
+    Some(LibraryKey { context, key })
+}
+
+fn library_clashes(keymap: &Keymap, library: &[LibraryKey]) -> Vec<String> {
+    let mut lines = Vec::new();
+    if !keymap.enabled {
+        return lines;
+    }
+    let changed = keymap.bindings.iter().filter(|binding| {
+        binding.edited && binding.key.as_deref() != Some(binding.row.key)
+    });
+    for binding in changed {
+        let Some(key) = &binding.key else {
+            continue;
+        };
+        let contexts: Vec<&str> =
+            library.iter().filter(|bound| bound.key == *key).map(|bound| bound.context.as_str()).collect();
+        if !contexts.is_empty() {
+            lines.push(format!(
+                "keymap: {} = {key} is also bound by a UI library in {}; both may run",
+                binding.row.name,
+                contexts.join(", ")
+            ));
+        }
+    }
+    lines
+}
+
+pub fn record_library_clashes(keymap: &Keymap, cx: &App) {
+    let library: Vec<_> = cx.key_bindings().borrow().bindings().filter_map(library_key).collect();
+    for line in library_clashes(keymap, &library) {
+        trace::record(|| line);
+    }
+}
+
 pub fn record(keymap: &Keymap) {
     trace::record(|| {
         format!("keymap: {} actions, keys {}", keymap.bindings.len(), if keymap.enabled { "on" } else { "off" })
@@ -353,6 +417,100 @@ mod tests {
 
     fn mentions(keymap: &Keymap, word: &str) -> bool {
         keymap.problems.iter().any(|problem| problem.contains(word))
+    }
+
+    fn library(context: &str, key: &str) -> LibraryKey {
+        LibraryKey { context: context.to_owned(), key: key.to_owned() }
+    }
+
+    #[test]
+    fn a_changed_key_that_a_library_binds_is_reported_with_the_action_the_key_and_the_context() {
+        let keymap = decode("branch.rename = f3");
+
+        let lines = library_clashes(&keymap, &[library("PopupMenu", "f3")]);
+
+        assert_eq!(lines.len(), 1);
+        for word in ["branch.rename", "f3", "PopupMenu"] {
+            assert!(lines[0].contains(word), "{word}: {}", lines[0]);
+        }
+    }
+
+    #[test]
+    fn a_key_that_several_library_contexts_bind_gives_one_line_with_all_contexts() {
+        let keymap = decode("branch.rename = f3");
+
+        let lines = library_clashes(&keymap, &[library("Dialog", "f3"), library("Input", "f3")]);
+
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("Dialog") && lines[0].contains("Input"), "{}", lines[0]);
+    }
+
+    #[test]
+    fn with_the_keymap_off_no_library_line_is_written() {
+        let keymap = decode("enabled = false\nbranch.rename = f3");
+
+        assert!(library_clashes(&keymap, &[library("PopupMenu", "f3")]).is_empty());
+    }
+
+    #[test]
+    fn a_line_that_repeats_the_default_key_is_not_a_changed_key() {
+        let keymap = decode("branch.checkout = enter");
+
+        assert!(library_clashes(&keymap, &[library("PopupMenu", "enter")]).is_empty());
+    }
+
+    #[test]
+    fn a_library_binding_that_does_nothing_or_that_the_app_unbinds_is_skipped() {
+        assert_eq!(library_key(&KeyBinding::new("enter", NoAction, Some("PopoverContent"))), None);
+        assert_eq!(library_key(&KeyBinding::new("tab", FocusNext, Some("Root"))), None);
+        assert_eq!(library_key(&KeyBinding::new("shift-tab", FocusNext, Some("Root"))), None);
+        assert!(library_key(&KeyBinding::new("tab", FocusNext, Some("Input"))).is_some());
+    }
+
+    #[test]
+    fn the_default_keys_give_no_library_line() {
+        let every_default: Vec<_> = TABLE.iter().map(|row| library("PopupMenu", row.key)).collect();
+
+        assert!(library_clashes(&decode(""), &every_default).is_empty());
+    }
+
+    #[test]
+    fn a_changed_key_that_no_library_binds_gives_no_line() {
+        let keymap = decode("branch.rename = f3");
+
+        assert!(library_clashes(&keymap, &[library("PopupMenu", "f4")]).is_empty());
+    }
+
+    #[test]
+    fn a_changed_key_matches_a_library_key_in_the_normal_form() {
+        let keymap = decode("working.discard_all = Shift-Ctrl-X");
+
+        assert_eq!(library_clashes(&keymap, &[library("Input", "ctrl-shift-x")]).len(), 1);
+    }
+
+    #[test]
+    fn a_removed_key_gives_no_library_line() {
+        let keymap = decode("branch.delete = none");
+
+        assert!(library_clashes(&keymap, &[library("PopupMenu", "delete")]).is_empty());
+    }
+
+    #[test]
+    fn a_library_binding_becomes_its_context_and_its_normal_key() {
+        let binding = KeyBinding::new("shift-ctrl-d", FocusNext, Some("Input"));
+
+        assert_eq!(library_key(&binding), Some(library("Input", "ctrl-shift-d")));
+        assert_eq!(
+            library_key(&KeyBinding::new("enter", FocusNext, None)),
+            Some(library("any context", "enter"))
+        );
+    }
+
+    #[test]
+    fn a_library_binding_that_no_table_key_can_equal_is_skipped() {
+        assert_eq!(library_key(&KeyBinding::new("ctrl-k ctrl-s", FocusNext, None)), None);
+        assert_eq!(library_key(&KeyBinding::new("cmd-c", FocusNext, None)), None);
+        assert_eq!(library_key(&KeyBinding::new("ctrl-/", FocusNext, None)), None);
     }
 
     #[test]

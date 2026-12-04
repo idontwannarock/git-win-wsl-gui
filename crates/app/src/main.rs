@@ -52,6 +52,7 @@ fn main() {
     let initial_path = std::env::args().nth(1);
     gpui_platform::application().run(move |cx: &mut App| {
         gpui_component::init(cx);
+        keymap::record_library_clashes(&keymap, cx);
         cx.bind_keys(keymap::key_bindings(&keymap, cx));
         motion::follow_system(cx);
         theme::load_fonts(cx);
