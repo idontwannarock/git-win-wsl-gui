@@ -16,7 +16,7 @@ Not in this change:
 ## Impact
 
 - `crates/app/src/keymap.rs`: 4 actions and rows.
-- `crates/app/src/tab_list.rs`: one pure function for the neighbor tab with wrap-around.
+- `crates/app/src/tab_list.rs`: `next()` and `previous()`, pure, with wrap-around.
 - `crates/app/src/shell.rs`: 4 handlers.
 - `README.md`: Keyboard table and Tabs section.
 - Spec `repo-tabs`: one new requirement. Follow-up 8.17 done.

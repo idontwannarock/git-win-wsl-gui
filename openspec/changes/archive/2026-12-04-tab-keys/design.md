@@ -14,11 +14,11 @@ The names use the prefix `tab` (the tab bar), like `focus` and `list`. They are 
 
 ### D2. Wrap-around
 
-`TabList::neighbor(step)` gives the index of the next or previous tab and wraps at the ends. It is pure and tested. With zero tabs it gives `None`. With one tab it gives that tab, and `activate` of the active tab changes nothing.
+`TabList::next()` and `TabList::previous()` give the index of the next or previous tab and wrap at the ends. They are pure and tested. With zero tabs or one tab they give `None`: the review found that `activate` of the active tab is not a no-op (it moves the focus to the view, starts a status read, and writes `tabs.txt`), so "do nothing" is a property of the list and the handler skips a `None`.
 
 ### D3. The handlers reuse the mouse paths
 
-`tab.next` and `tab.previous` call `activate`. `tab.close` calls `close` with the active index. `tab.open` calls `choose_folder`. No new behavior to test beyond D2 (principle: laziness-protocol). The handlers need a `Window` and an `App`, so no unit test calls them; the hand check does.
+`tab.next` and `tab.previous` call `activate` with the index from the list. `tab.close` calls `Shell::close_active`, which calls `close` with the active index. `tab.open` calls `choose_folder`. No new behavior to test beyond D2 (principle: laziness-protocol). The handlers need a `Window` and an `App`, so no unit test calls them; the hand check does.
 
 ### Results of the hand check (debug exe, 2026-12-04)
 

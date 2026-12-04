@@ -164,9 +164,9 @@ impl Shell {
         }
     }
 
-    fn step_tab(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(index) = self.tabs.neighbor(step) {
-            self.activate(index, window, cx);
+    fn close_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.tabs.active() {
+            self.close(index, window, cx);
         }
     }
 
@@ -262,13 +262,17 @@ impl Render for Shell {
             .track_focus(&self.focus)
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &FocusPrevious, window, cx| window.focus_prev(cx)))
-            .on_action(cx.listener(|this, _: &TabNext, window, cx| this.step_tab(1, window, cx)))
-            .on_action(cx.listener(|this, _: &TabPrevious, window, cx| this.step_tab(-1, window, cx)))
-            .on_action(cx.listener(|this, _: &TabClose, window, cx| {
-                if let Some(index) = this.tabs.active() {
-                    this.close(index, window, cx);
+            .on_action(cx.listener(|this, _: &TabNext, window, cx| {
+                if let Some(index) = this.tabs.next() {
+                    this.activate(index, window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &TabPrevious, window, cx| {
+                if let Some(index) = this.tabs.previous() {
+                    this.activate(index, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &TabClose, window, cx| this.close_active(window, cx)))
             .on_action(cx.listener(|this, _: &TabOpen, window, cx| this.choose_folder(window, cx)))
             .flex()
             .flex_col()

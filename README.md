@@ -130,7 +130,7 @@ Each tab holds one repository. Press `+` to open a repository in a new tab. Clic
 - When you close a tab, the commit message you typed in it is lost. The app does not ask.
 - The app saves the open tabs in `%LOCALAPPDATA%\git-win-wsl-gui\tabs.txt` and opens them again at the next start. A tab reads its repository when you first show it.
 
-Keys for tabs (see Keyboard): `tab.next` and `tab.previous` switch to the next or previous tab and wrap around at the ends, `tab.close` closes the active tab, and `tab.open` opens the folder picker like the `+` button. They work wherever the focus is. `tab.close` asks no question, like the `×` button.
+Keys for tabs (see Keyboard): `tab.next` (`ctrl-tab`) and `tab.previous` (`ctrl-shift-tab`) switch to the next or previous tab and wrap around at the ends; with one tab they do nothing. `tab.close` (`ctrl-w`) closes the active tab, and `tab.open` (`ctrl-t`) opens the folder picker like the `+` button. They work wherever the focus is. `tab.close` asks no question, like the `×` button.
 
 ## Window
 
