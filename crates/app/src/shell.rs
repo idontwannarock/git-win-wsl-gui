@@ -1,4 +1,5 @@
-use crate::keymap::{FocusNext, FocusPrevious, TabClose, TabNext, TabOpen, TabPrevious};
+use crate::keymap::{FocusNext, FocusPrevious, SettingsOpen, TabClose, TabNext, TabOpen, TabPrevious};
+use crate::settings::Settings;
 use crate::motion::follow_system;
 use crate::repo_view::{Opened, RepoView};
 use crate::tab_list::TabList;
@@ -6,10 +7,10 @@ use crate::tab_session;
 use crate::tab_title::titles;
 use gpui::{
     AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    PathPromptOptions, Render, StatefulInteractiveElement, Styled, Subscription, Task, Window, div,
+    PathPromptOptions, Render, StatefulInteractiveElement, Styled, Subscription, Task, Window, div, px,
 };
 use gitcore::runner::{RepoKey, RepoLocation};
-use gpui_component::Sizable;
+use gpui_component::{Sizable, WindowExt};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::label::Label;
 use gpui_component::tab::{Tab as TabItem, TabBar};
@@ -204,6 +205,20 @@ impl Shell {
         .detach();
     }
 
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let settings = cx.new(Settings::new);
+        window.open_dialog(cx, move |dialog, _, _| {
+            let settings = settings.clone();
+            dialog
+                .title("Settings")
+                .w(px(520.0))
+                .content(move |content, _, _| content.child(settings.clone()))
+        });
+    }
+
     fn tab_bar(&self, cx: &mut Context<Self>) -> TabBar {
         let sources: Vec<String> = self.tabs.entries().iter().map(|tab| tab.source.clone()).collect();
         let items = titles(&sources).into_iter().zip(sources).enumerate().map(|(index, (title, source))| {
@@ -231,10 +246,22 @@ impl Shell {
             .on_click(cx.listener(|this, index: &usize, window, cx| this.activate(*index, window, cx)))
             .children(items)
             .suffix(
-                Button::new("open")
-                    .ghost()
-                    .label("+")
-                    .on_click(cx.listener(|this, _, window, cx| this.choose_folder(window, cx))),
+                div()
+                    .flex()
+                    .items_center()
+                    .child(
+                        Button::new("open")
+                            .ghost()
+                            .label("+")
+                            .on_click(cx.listener(|this, _, window, cx| this.choose_folder(window, cx))),
+                    )
+                    .child(
+                        Button::new("settings")
+                            .ghost()
+                            .label("\u{2699}")
+                            .tooltip("Settings")
+                            .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
+                    ),
             )
     }
 }
@@ -274,6 +301,7 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &TabClose, window, cx| this.close_active(window, cx)))
             .on_action(cx.listener(|this, _: &TabOpen, window, cx| this.choose_folder(window, cx)))
+            .on_action(cx.listener(|this, _: &SettingsOpen, window, cx| this.open_settings(window, cx)))
             .flex()
             .flex_col()
             .gap_2()

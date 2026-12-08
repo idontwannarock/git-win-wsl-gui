@@ -78,6 +78,7 @@ Each key runs one action. A key works only while its region has the focus. The r
 | `tab.previous` | `ctrl-shift-tab` | Window |
 | `tab.close` | `ctrl-w` | Window |
 | `tab.open` | `ctrl-t` | Window |
+| `settings.open` | `ctrl-,` | Window |
 
 - `focus.next` and `focus.previous` move the focus in visual order. The focused element has an accent-colored ring.
 - `list.previous` and `list.next` select the previous or next row.
@@ -92,9 +93,19 @@ Each key runs one action. A key works only while its region has the focus. The r
 
 The regions are: `BranchList` (the branch panel), `HistoryList` (the commit history), `FilesList` (the files of the selected commit), `StagedList` and `UnstagedList` (the two lists of the Changes tab), `ChangesDiff` (the diff of the Changes tab). The other sections of this file name the default keys. If you changed or removed a key, use the right-click menu instead.
 
-### Change the keys
+### Settings screen
 
-Create the file `%LOCALAPPDATA%\git-win-wsl-gui\keymap.txt`. The app reads it at start, so restart the app after a change. The app never writes this file. One line holds `name = key`:
+Press the gear button at the right end of the tab bar, or `settings.open` (`ctrl-,`), to change the keys in a dialog. It lists all actions of the table above. The gear button works also while the keymap is off.
+
+- Click the key box of a row, then press the new key. The next key combination is the new key and runs no action. `escape` cancels, so `escape` cannot be a key. A click outside the key box cancels too.
+- A key that another action has in an overlapping region, or that a UI library binds, is refused. The row says who owns the key, and the dialog waits for another key. The default key of an action is always accepted.
+- Right-click a row for `Clear` (no key) and `Reset to default`. The switch `Keys on` turns the whole keymap on or off (`enabled`).
+- A change is saved to `keymap.txt` first and then applied at once, without a restart. If the save fails, the row shows the error and nothing changes. The app changes only the line of that action (or `enabled`): comments, blank lines, and lines it does not know stay. A `keymap.txt` that is not valid UTF-8 is not overwritten.
+- The app reads `keymap.txt` at start only. A hand edit while the app runs shows after a restart, and the next change in the dialog replaces only its own line.
+
+### Change the keys by hand
+
+Create the file `%LOCALAPPDATA%\git-win-wsl-gui\keymap.txt`. The app reads it at start, so restart the app after a change by hand. The settings screen writes the same file. One line holds `name = key`:
 
 ```
 enabled = true
@@ -102,7 +113,7 @@ branch.checkout = f3
 working.discard = none
 ```
 
-- A key is one key with the modifiers `ctrl`, `alt`, and `shift` in front, joined by `-`: `ctrl-shift-d`. The letter case and the order of the modifiers do not matter. The key is `a` to `z`, `0` to `9`, `f1` to `f12`, `up`, `down`, `left`, `right`, `enter`, `space`, `tab`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `escape`, or `backspace`. A sequence of keys is not possible.
+- A key is one key with the modifiers `ctrl`, `alt`, and `shift` in front, joined by `-`: `ctrl-shift-d`. The letter case and the order of the modifiers do not matter. The key is `a` to `z`, `0` to `9`, `,`, `f1` to `f12`, `up`, `down`, `left`, `right`, `enter`, `space`, `tab`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `escape`, or `backspace`. A sequence of keys is not possible.
 - `name = none` removes the key of that action.
 - A name has one key for all its regions. A key may not appear twice in `Window` and a region, or twice in one region. You can swap two keys (`branch.checkout = f2` and `branch.rename = enter`).
 - A line that the app cannot use (an unknown name or key) is ignored: the action keeps the key it had before that line. A line that clashes with another key is the exception: its action goes back to its default key. The app writes the reason to `app.log` (see Debug log). The app does not stop. Blank lines and lines that start with `#` are skipped.

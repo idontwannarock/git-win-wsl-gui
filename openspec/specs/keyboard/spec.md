@@ -1,7 +1,7 @@
 # keyboard Specification
 
 ## Purpose
-Define every key of the app in one keymap that the user can change in a file, and a switch that turns all keys off.
+Define every key of the app in one keymap that the user can change in a file or in the settings screen, and a switch that turns all keys off.
 
 ## Requirements
 
@@ -40,7 +40,7 @@ The system SHALL give an action in the keymap, with a default key, to every item
 - **THEN** nothing happens
 
 ### Requirement: Keymap file
-The system SHALL read the file `%LOCALAPPDATA%\git-win-wsl-gui\keymap.txt` once, at the start. A line `name = key` SHALL replace the key of the action `name`, in every region of that action. The line `name = none` SHALL remove the key of the action. The values `none`, `true`, and `false` SHALL not depend on the letter case. When a file has several lines for one action, the last good line SHALL win. The line `enabled = false` SHALL turn the keymap off. The system SHALL NOT write the file. The file SHALL be apart from the files that the app writes (`tabs.txt`, `window.txt`). A missing file SHALL mean the default keymap. A leading BOM SHALL be ignored. A blank line and a line that starts with `#` SHALL be skipped. A file that is not valid UTF-8 SHALL count as unreadable: the system SHALL write the reason to `app.log` and use the default keymap.
+The system SHALL read the file `%LOCALAPPDATA%\git-win-wsl-gui\keymap.txt` at the start. A line `name = key` SHALL replace the key of the action `name`, in every region of that action. The line `name = none` SHALL remove the key of the action. The values `none`, `true`, and `false` SHALL not depend on the letter case. When a file has several lines for one action, the last good line SHALL win. The line `enabled = false` SHALL turn the keymap off. The system SHALL write the file only when the user changes a key or the switch in the settings screen, and then SHALL change only the line of that action (or of `enabled`) and keep every other line as it is. The file SHALL be apart from the files that the app writes (`tabs.txt`, `window.txt`). A missing file SHALL mean the default keymap. A leading BOM SHALL be ignored. A blank line and a line that starts with `#` SHALL be skipped. A file that is not valid UTF-8 SHALL count as unreadable: the system SHALL write the reason to `app.log` and use the default keymap.
 
 #### Scenario: Change a key
 - **WHEN** `keymap.txt` has the line `branch.rename = f3` and the app starts
@@ -57,6 +57,10 @@ The system SHALL read the file `%LOCALAPPDATA%\git-win-wsl-gui\keymap.txt` once,
 #### Scenario: A file with a BOM
 - **WHEN** `keymap.txt` starts with a BOM and its first line is `enabled = false`
 - **THEN** the keymap is off
+
+#### Scenario: The app keeps the lines it did not change
+- **WHEN** `keymap.txt` has a comment line, an unknown line, and `branch.rename = f3`, and the user sets `branch.rename` to `f4` in the settings screen
+- **THEN** the file keeps the comment and the unknown line, and has `branch.rename = f4` in place of the old line
 
 ### Requirement: A bad line does not stop the app
 The system SHALL ignore a line that names an unknown action, holds an unknown key, gives `enabled` a value other than `true` or `false`, or is part of a key clash. The system SHALL compare keys after it lowercases them and sorts their modifiers. The system SHALL check clashes in the final table, after it applies all lines, so the order of the lines does not matter. The window-wide keys and the keys of a region SHALL count as one group. An ignored line SHALL have no effect: the action keeps the key it had before that line. A line that clashes SHALL be reverted to the default key of its action, and when that revert makes a new clash, the system SHALL revert that line too. The system SHALL write the reason to `app.log`. The app SHALL start.
@@ -106,4 +110,11 @@ The system SHALL compare each key that the user changed in `keymap.txt` with the
 #### Scenario: A changed key that no library binds
 - **WHEN** `keymap.txt` has `branch.rename = f3` and no library binds `f3`
 - **THEN** `app.log` has no line about a library key
+
+### Requirement: The settings screen has a key
+The keymap SHALL have the action `settings.open` with the default key `ctrl-,` in the region Window. The action SHALL open the settings screen.
+
+#### Scenario: Open the settings from the keyboard
+- **WHEN** the user presses `ctrl-,` and no settings screen is open
+- **THEN** the settings screen opens
 

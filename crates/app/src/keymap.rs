@@ -1,6 +1,6 @@
 use gitcore::trace;
-use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, NoAction, actions};
-use std::path::PathBuf;
+use gpui::{Action, App, Global, KeyBinding, KeyBindingContextPredicate, Keystroke, NoAction, actions};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 actions!(
@@ -25,6 +25,7 @@ actions!(
         TabPrevious,
         TabClose,
         TabOpen,
+        SettingsOpen,
     ]
 );
 
@@ -149,6 +150,12 @@ const TABLE: &[Row] = &[
     },
     Row { name: "tab.close", action: || Box::new(TabClose), key: "ctrl-w", regions: &[Region::Window] },
     Row { name: "tab.open", action: || Box::new(TabOpen), key: "ctrl-t", regions: &[Region::Window] },
+    Row {
+        name: "settings.open",
+        action: || Box::new(SettingsOpen),
+        key: "ctrl-,",
+        regions: &[Region::Window],
+    },
 ];
 
 const MODIFIERS: [&str; 3] = ["ctrl", "alt", "shift"];
@@ -158,12 +165,14 @@ const NAMED_KEYS: &[&str] = &[
     "f9", "f10", "f11", "f12",
 ];
 
+#[derive(Clone)]
 pub struct Binding {
     pub row: &'static Row,
     pub key: Option<String>,
     edited: bool,
 }
 
+#[derive(Clone)]
 pub struct Keymap {
     pub enabled: bool,
     pub bindings: Vec<Binding>,
@@ -172,7 +181,7 @@ pub struct Keymap {
 
 fn is_key_name(part: &str) -> bool {
     let mut chars = part.chars();
-    let single = matches!((chars.next(), chars.next()), (Some(c), None) if c.is_ascii_lowercase() || c.is_ascii_digit());
+    let single = matches!((chars.next(), chars.next()), (Some(c), None) if c.is_ascii_lowercase() || c.is_ascii_digit() || c == ',');
     single || NAMED_KEYS.contains(&part)
 }
 
@@ -239,6 +248,124 @@ impl Keymap {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum Refusal {
+    Action(&'static str),
+    Library(String),
+    Unsupported,
+}
+
+#[derive(Debug)]
+pub enum Failure {
+    Refused(Refusal),
+    Save(std::io::Error),
+}
+
+impl Keymap {
+    pub fn set_key(&mut self, name: &str, key: Option<&str>, library: &[LibraryKey]) -> Result<(), Refusal> {
+        let index = self
+            .bindings
+            .iter()
+            .position(|binding| binding.row.name == name)
+            .expect("the name comes from TABLE");
+        let key = match key {
+            Some(raw) => Some(normalized(raw).ok_or(Refusal::Unsupported)?),
+            None => None,
+        };
+        if let Some(key) = &key {
+            let row = self.bindings[index].row;
+            let taken = self.bindings.iter().enumerate().find(|(other, binding)| {
+                *other != index && binding.key.as_ref() == Some(key) && overlaps(binding.row.regions, row.regions)
+            });
+            if let Some((_, owner)) = taken {
+                return Err(Refusal::Action(owner.row.name));
+            }
+            let contexts: Vec<&str> =
+                library.iter().filter(|bound| bound.key == *key).map(|bound| bound.context.as_str()).collect();
+            if key != row.key && !contexts.is_empty() {
+                return Err(Refusal::Library(contexts.join(", ")));
+            }
+        }
+        let binding = &mut self.bindings[index];
+        binding.key = key;
+        binding.edited = true;
+        Ok(())
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+    }
+}
+
+pub fn edit(text: &str, name: &str, value: &str) -> String {
+    let (bom, body) = match text.strip_prefix('\u{feff}') {
+        Some(body) => ("\u{feff}", body),
+        None => ("", text),
+    };
+    let newline = if body.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<String> = body.split_inclusive('\n').map(str::to_owned).collect();
+    let target = lines.iter().rposition(|line| line.split_once('=').is_some_and(|(left, _)| left.trim() == name));
+    let line = format!("{name} = {value}");
+    match target {
+        Some(index) => {
+            let current = &lines[index];
+            let terminator = current[current.trim_end_matches(['\r', '\n']).len()..].to_owned();
+            lines[index] = format!("{line}{terminator}");
+        }
+        None => {
+            if let Some(last) = lines.last_mut()
+                && !last.ends_with('\n')
+            {
+                last.push_str(newline);
+            }
+            lines.push(format!("{line}{newline}"));
+        }
+    }
+    format!("{bom}{}", lines.concat())
+}
+
+fn save(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let temp = path.with_extension("txt.tmp");
+    std::fs::write(&temp, text)?;
+    std::fs::rename(&temp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temp);
+    })
+}
+
+fn write_line(path: &Path, name: &str, value: &str) -> std::io::Result<()> {
+    let text = match std::fs::read(path) {
+        Ok(bytes) => String::from_utf8(bytes)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
+    save(path, &edit(&text, name, value))
+}
+
+pub fn change_key(
+    keymap: &mut Keymap,
+    path: &Path,
+    name: &str,
+    key: Option<&str>,
+    library: &[LibraryKey],
+) -> Result<(), Failure> {
+    let mut next = keymap.clone();
+    next.set_key(name, key, library).map_err(Failure::Refused)?;
+    let value = next.bindings.iter().find(|binding| binding.row.name == name).and_then(|binding| binding.key.clone());
+    write_line(path, name, value.as_deref().unwrap_or("none")).map_err(Failure::Save)?;
+    *keymap = next;
+    Ok(())
+}
+
+pub fn change_enabled(keymap: &mut Keymap, path: &Path, enabled: bool) -> std::io::Result<()> {
+    write_line(path, "enabled", if enabled { "true" } else { "false" })?;
+    keymap.set_enabled(enabled);
+    Ok(())
+}
+
 fn decode(text: &str) -> Keymap {
     let mut keymap = Keymap {
         enabled: true,
@@ -300,7 +427,7 @@ fn decode_bytes(bytes: &[u8]) -> Keymap {
     }
 }
 
-fn file_path() -> Option<PathBuf> {
+pub fn file_path() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")?;
     Some(PathBuf::from(base).join("git-win-wsl-gui").join("keymap.txt"))
 }
@@ -363,19 +490,50 @@ pub fn key_bindings(keymap: &Keymap, cx: &App) -> Vec<KeyBinding> {
     bindings
 }
 
+fn same_place(first: &KeyBinding, second: &KeyBinding) -> bool {
+    first.keystrokes() == second.keystrokes()
+        && first.predicate().map(|predicate| predicate.to_string())
+            == second.predicate().map(|predicate| predicate.to_string())
+}
+
+fn is_ours(binding: &KeyBinding) -> bool {
+    let name = binding.action().name();
+    TABLE.iter().any(|row| (row.action)().name() == name)
+        || (binding.action().partial_eq(&NoAction)
+            && library_unbindings(false).iter().any(|unbinding| same_place(unbinding, binding)))
+}
+
+fn kept_library<'a>(bindings: impl Iterator<Item = &'a KeyBinding>) -> Vec<KeyBinding> {
+    bindings.filter(|binding| !is_ours(binding)).cloned().collect()
+}
+
+pub fn library_keys(cx: &App) -> Vec<LibraryKey> {
+    let keymap = cx.key_bindings();
+    let keymap = keymap.borrow();
+    kept_library(keymap.bindings()).iter().filter_map(library_key).collect()
+}
+
+pub fn rebind(keymap: &Keymap, cx: &mut App) {
+    let kept = kept_library(cx.key_bindings().borrow().bindings());
+    cx.clear_key_bindings();
+    cx.bind_keys(kept);
+    let ours = key_bindings(keymap, cx);
+    cx.bind_keys(ours);
+}
+
 #[derive(Debug, PartialEq)]
-struct LibraryKey {
+pub struct LibraryKey {
     context: String,
     key: String,
 }
 
-fn library_key(binding: &KeyBinding) -> Option<LibraryKey> {
-    let [stroke] = binding.keystrokes() else {
-        return None;
-    };
-    let stroke = stroke.inner();
+pub struct Current(pub Keymap);
+
+impl Global for Current {}
+
+pub fn keystroke_text(stroke: &Keystroke) -> Option<String> {
     let modifiers = &stroke.modifiers;
-    if modifiers.platform || modifiers.function || binding.action().partial_eq(&NoAction) {
+    if modifiers.platform || modifiers.function {
         return None;
     }
     let mut raw = String::new();
@@ -385,7 +543,17 @@ fn library_key(binding: &KeyBinding) -> Option<LibraryKey> {
         }
     }
     raw.push_str(&stroke.key);
-    let key = normalized(&raw)?;
+    normalized(&raw)
+}
+
+fn library_key(binding: &KeyBinding) -> Option<LibraryKey> {
+    let [stroke] = binding.keystrokes() else {
+        return None;
+    };
+    if binding.action().partial_eq(&NoAction) {
+        return None;
+    }
+    let key = keystroke_text(stroke.inner())?;
     let context = binding
         .predicate()
         .map_or_else(|| "any context".to_owned(), |predicate| predicate.to_string());
@@ -450,6 +618,245 @@ mod tests {
 
     fn library(context: &str, key: &str) -> LibraryKey {
         LibraryKey { context: context.to_owned(), key: key.to_owned() }
+    }
+
+    fn owner_of(keymap: &mut Keymap, name: &str, key: &str, library: &[LibraryKey]) -> Result<(), Refusal> {
+        keymap.set_key(name, Some(key), library)
+    }
+
+    #[test]
+    fn the_settings_action_has_a_window_key() {
+        let keymap = decode("");
+
+        assert_eq!(key(&keymap, "settings.open").as_deref(), Some("ctrl-,"));
+        let row = TABLE.iter().find(|row| row.name == "settings.open").unwrap();
+        assert_eq!(row.regions, [Region::Window]);
+        assert_eq!(TABLE.len(), 20);
+        let stroke = gpui::Keystroke::parse("ctrl-,").unwrap();
+        assert!(stroke.modifiers.control && stroke.key == ",");
+    }
+
+    #[test]
+    fn a_pressed_key_becomes_the_text_of_the_keymap_file() {
+        let text = |raw: &'static str| keystroke_text(&gpui::Keystroke::parse(raw).unwrap());
+
+        assert_eq!(text("shift-ctrl-d").as_deref(), Some("ctrl-shift-d"));
+        assert_eq!(text("escape").as_deref(), Some("escape"));
+        assert_eq!(text("ctrl-,").as_deref(), Some("ctrl-,"));
+        assert_eq!(text("cmd-c"), None);
+        assert_eq!(text("ctrl-/"), None);
+    }
+
+    #[test]
+    fn a_free_key_is_accepted_in_the_normal_form() {
+        let mut keymap = decode("");
+
+        assert_eq!(owner_of(&mut keymap, "branch.rename", "Shift-Ctrl-X", &[]), Ok(()));
+        assert_eq!(key(&keymap, "branch.rename").as_deref(), Some("ctrl-shift-x"));
+    }
+
+    #[test]
+    fn a_key_that_another_action_has_in_an_overlapping_region_is_refused_with_its_name() {
+        let mut keymap = decode("");
+
+        assert_eq!(owner_of(&mut keymap, "branch.rename", "ctrl-w", &[]), Err(Refusal::Action("tab.close")));
+        assert_eq!(owner_of(&mut keymap, "branch.rename", "enter", &[]), Err(Refusal::Action("branch.checkout")));
+        assert_eq!(key(&keymap, "branch.rename").as_deref(), Some("f2"));
+    }
+
+    #[test]
+    fn a_key_of_another_region_is_free() {
+        let mut keymap = decode("");
+
+        assert_eq!(owner_of(&mut keymap, "working.discard_hunk", "f2", &[]), Ok(()));
+    }
+
+    #[test]
+    fn the_key_that_a_row_already_has_is_not_a_clash() {
+        let mut keymap = decode("");
+
+        assert_eq!(owner_of(&mut keymap, "tab.close", "ctrl-w", &[]), Ok(()));
+    }
+
+    #[test]
+    fn a_key_that_a_library_binds_is_refused_unless_it_is_the_default_of_the_row() {
+        let mut keymap = decode("");
+        let bound = [library("PopupMenu", "f3"), library("PopupMenu", "enter")];
+
+        assert_eq!(
+            owner_of(&mut keymap, "branch.rename", "f3", &bound),
+            Err(Refusal::Library("PopupMenu".to_owned()))
+        );
+        assert_eq!(owner_of(&mut keymap, "branch.checkout", "enter", &bound), Ok(()));
+    }
+
+    #[test]
+    fn a_key_that_gpui_cannot_take_is_refused_and_clear_is_always_accepted() {
+        let mut keymap = decode("");
+
+        assert_eq!(owner_of(&mut keymap, "branch.rename", "ctrl-/", &[]), Err(Refusal::Unsupported));
+        assert_eq!(keymap.set_key("branch.rename", None, &[]), Ok(()));
+        assert_eq!(key(&keymap, "branch.rename"), None);
+    }
+
+    #[test]
+    fn a_cleared_key_can_be_taken_by_another_action() {
+        let mut keymap = decode("branch.rename = none");
+
+        assert_eq!(owner_of(&mut keymap, "branch.checkout", "f2", &[]), Ok(()));
+    }
+
+    #[test]
+    fn the_enabled_switch_changes_only_the_flag() {
+        let mut keymap = decode("branch.rename = f3");
+
+        keymap.set_enabled(false);
+
+        assert!(!keymap.enabled);
+        assert_eq!(key(&keymap, "branch.rename").as_deref(), Some("f3"));
+    }
+
+    #[test]
+    fn an_edit_replaces_the_last_line_of_the_action_and_keeps_every_other_line() {
+        let text = "# mine\nbranch.rename = f3\nodd line\n\nbranch.rename = f4\nenabled = true\n";
+
+        assert_eq!(
+            edit(text, "branch.rename", "f5"),
+            "# mine\nbranch.rename = f3\nodd line\n\nbranch.rename = f5\nenabled = true\n"
+        );
+    }
+
+    #[test]
+    fn an_edit_appends_a_line_when_the_action_has_none() {
+        assert_eq!(edit("# mine\n", "branch.rename", "f5"), "# mine\nbranch.rename = f5\n");
+        assert_eq!(edit("# mine", "branch.rename", "f5"), "# mine\nbranch.rename = f5\n");
+        assert_eq!(edit("", "enabled", "false"), "enabled = false\n");
+    }
+
+    #[test]
+    fn an_edit_keeps_the_bom_and_the_line_ends_of_the_file() {
+        assert_eq!(
+            edit("\u{feff}branch.rename = f3\r\n# x\r\n", "branch.rename", "none"),
+            "\u{feff}branch.rename = none\r\n# x\r\n"
+        );
+        assert_eq!(edit("# x\r\n", "branch.rename", "f5"), "# x\r\nbranch.rename = f5\r\n");
+    }
+
+    #[test]
+    fn an_edit_does_not_touch_a_comment_that_names_the_action() {
+        assert_eq!(
+            edit("# branch.rename = f3\n", "branch.rename", "f5"),
+            "# branch.rename = f3\nbranch.rename = f5\n"
+        );
+    }
+
+    #[test]
+    fn what_an_edit_writes_decodes_to_the_same_value() {
+        let text = edit(&edit("", "working.discard", "none"), "enabled", "false");
+        let keymap = decode(&text);
+
+        assert_eq!(key(&keymap, "working.discard"), None);
+        assert!(!keymap.enabled);
+        assert!(keymap.problems.is_empty());
+    }
+
+    #[test]
+    fn a_change_is_written_and_then_applied() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("keymap.txt");
+        std::fs::write(&path, "# mine\n").unwrap();
+        let mut keymap = decode("# mine\n");
+
+        change_key(&mut keymap, &path, "branch.rename", Some("f3"), &[]).unwrap();
+
+        assert_eq!(key(&keymap, "branch.rename").as_deref(), Some("f3"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# mine\nbranch.rename = f3\n");
+    }
+
+    #[test]
+    fn a_change_creates_the_folder_and_the_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("deeper").join("keymap.txt");
+        let mut keymap = decode("");
+
+        change_key(&mut keymap, &path, "working.discard", None, &[]).unwrap();
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "working.discard = none\n");
+        assert!(!path.with_extension("txt.tmp").exists());
+    }
+
+    #[test]
+    fn a_refused_change_writes_nothing_and_applies_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("keymap.txt");
+        let mut keymap = decode("");
+
+        let result = change_key(&mut keymap, &path, "branch.rename", Some("ctrl-w"), &[]);
+
+        assert!(matches!(result, Err(Failure::Refused(Refusal::Action("tab.close")))));
+        assert!(!path.exists());
+        assert_eq!(key(&keymap, "branch.rename").as_deref(), Some("f2"));
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_saved_applies_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let blocker = folder.path().join("blocker");
+        std::fs::write(&blocker, "a file, not a folder").unwrap();
+        let path = blocker.join("keymap.txt");
+        let mut keymap = decode("");
+
+        let result = change_key(&mut keymap, &path, "branch.rename", Some("f3"), &[]);
+
+        assert!(matches!(result, Err(Failure::Save(_))));
+        assert_eq!(key(&keymap, "branch.rename").as_deref(), Some("f2"));
+    }
+
+    #[test]
+    fn the_enabled_switch_is_written_and_then_applied() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("keymap.txt");
+        let mut keymap = decode("");
+
+        change_enabled(&mut keymap, &path, false).unwrap();
+
+        assert!(!keymap.enabled);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "enabled = false\n");
+    }
+
+    #[test]
+    fn a_text_that_is_not_utf8_is_not_overwritten_by_a_change() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("keymap.txt");
+        std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+        let mut keymap = decode("");
+
+        let result = change_key(&mut keymap, &path, "branch.rename", Some("f3"), &[]);
+
+        assert!(matches!(result, Err(Failure::Save(_))));
+        assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xfe, 0x00]);
+    }
+
+    #[test]
+    fn a_rebind_keeps_the_library_bindings_and_drops_only_the_ones_of_the_app() {
+        let library_bindings = vec![
+            KeyBinding::new("ctrl-c", LibraryScroll, Some("Diff")),
+            KeyBinding::new("enter", LibraryScroll, Some("PopupMenu")),
+            KeyBinding::new("up", LibraryScroll, Some("Diff")),
+            KeyBinding::new("tab", NoAction, Some("Input")),
+        ];
+        let mut all = library_bindings.clone();
+        all.extend(library_unbindings(true));
+        all.push(KeyBinding::new("f2", BranchRename, Some("BranchList")));
+        all.push(KeyBinding::new("ctrl-w", TabClose, None));
+        all.extend(library_unbindings(false));
+
+        let kept = kept_library(all.iter());
+
+        let names = |list: &[KeyBinding]| -> Vec<String> {
+            list.iter().map(|binding| format!("{}:{:?}", binding.action().name(), binding.predicate().map(|p| p.to_string()))).collect()
+        };
+        assert_eq!(names(&kept), names(&library_bindings));
     }
 
     #[test]
