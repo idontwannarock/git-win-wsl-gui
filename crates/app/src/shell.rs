@@ -31,6 +31,7 @@ pub struct Shell {
     tabs: TabList<Tab>,
     _activation: Subscription,
     _poll: Task<()>,
+    _focus_lost: Subscription,
 }
 
 impl Shell {
@@ -60,7 +61,12 @@ impl Shell {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        Self { focus, tabs: TabList::new(), _activation: activation, _poll: poll }
+        let focus_lost = cx.on_focus_lost(window, |this, window, cx| {
+            if !window.has_active_dialog(cx) {
+                this.focus_active(window, cx);
+            }
+        });
+        Self { focus, tabs: TabList::new(), _activation: activation, _poll: poll, _focus_lost: focus_lost }
     }
 
     fn active_view(&self) -> Option<Entity<RepoView>> {
