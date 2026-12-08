@@ -1,4 +1,4 @@
-use crate::keymap::{self, Current, Failure, Refusal};
+use crate::keymap::{self, Current, Failure, Keymap, Refusal};
 use gpui::{
     Context, InteractiveElement, IntoElement, Keystroke, MouseButton, ParentElement, Render,
     StatefulInteractiveElement, Styled, Subscription, Window, div, px,
@@ -15,15 +15,26 @@ const MODIFIER_KEYS: [&str; 5] = ["shift", "control", "alt", "platform", "functi
 pub struct Settings {
     recording: Option<&'static str>,
     messages: HashMap<&'static str, String>,
+    enabled_error: Option<String>,
     _interceptor: Subscription,
 }
+
+const UNSUPPORTED: &str = "this key cannot be used";
 
 fn describe(key: &str, refusal: &Refusal) -> String {
     match refusal {
         Refusal::Action(owner) => format!("{key} is used by {owner}"),
         Refusal::Library(context) => format!("{key} is used by a UI library ({context})"),
-        Refusal::Unsupported => "this key cannot be used".to_owned(),
+        Refusal::Unsupported => UNSUPPORTED.to_owned(),
     }
+}
+
+fn no_folder() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::NotFound, "the folder of keymap.txt is unknown")
+}
+
+fn save_failed(error: &std::io::Error) -> String {
+    format!("cannot save keymap.txt: {error}")
 }
 
 impl Settings {
@@ -32,12 +43,12 @@ impl Settings {
         let interceptor = cx.intercept_keystrokes(move |event, _, cx| {
             this.update(cx, |this, cx| this.pressed(&event.keystroke, cx)).ok();
         });
-        Self { recording: None, messages: HashMap::new(), _interceptor: interceptor }
+        Self { recording: None, messages: HashMap::new(), enabled_error: None, _interceptor: interceptor }
     }
 
     fn start(&mut self, name: &'static str, cx: &mut Context<Self>) {
         self.recording = Some(name);
-        self.messages.remove(name);
+        self.messages.clear();
         cx.notify();
     }
 
@@ -63,24 +74,22 @@ impl Settings {
         match keymap::keystroke_text(stroke) {
             Some(text) => self.apply(name, Some(&text), cx),
             None => {
-                self.messages.insert(name, describe("", &Refusal::Unsupported));
+                self.messages.insert(name, UNSUPPORTED.to_owned());
                 cx.notify();
             }
         }
     }
 
     fn apply(&mut self, name: &'static str, key: Option<&str>, cx: &mut Context<Self>) {
-        let Some(path) = keymap::file_path() else {
-            self.messages.insert(name, "cannot find the folder of keymap.txt".to_owned());
-            self.stop(cx);
-            return;
-        };
         let library = keymap::library_keys(cx);
-        let mut next = cx.global::<Current>().0.clone();
-        match keymap::change_key(&mut next, &path, name, key, &library) {
-            Ok(()) => {
-                keymap::rebind(&next, cx);
-                cx.set_global(Current(next));
+        let current = cx.global::<Current>().0.clone();
+        let result = match keymap::file_path() {
+            Some(path) => keymap::change_key(&current, &path, name, key, &library),
+            None => Err(Failure::Save(no_folder())),
+        };
+        match result {
+            Ok(next) => {
+                self.install(next, cx);
                 self.messages.remove(name);
                 self.recording = None;
             }
@@ -88,28 +97,31 @@ impl Settings {
                 self.messages.insert(name, describe(key.unwrap_or_default(), &refusal));
             }
             Err(Failure::Save(error)) => {
-                self.messages.insert(name, format!("cannot save keymap.txt: {error}"));
+                self.messages.insert(name, save_failed(&error));
                 self.recording = None;
             }
         }
         cx.notify();
     }
 
+    fn install(&self, next: Keymap, cx: &mut Context<Self>) {
+        keymap::rebind(&next, cx);
+        cx.set_global(Current(next));
+    }
+
     fn set_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.recording = None;
-        let Some(path) = keymap::file_path() else {
-            return;
+        let current = cx.global::<Current>().0.clone();
+        let result = match keymap::file_path() {
+            Some(path) => keymap::change_enabled(&current, &path, enabled),
+            None => Err(no_folder()),
         };
-        let mut next = cx.global::<Current>().0.clone();
-        match keymap::change_enabled(&mut next, &path, enabled) {
-            Ok(()) => {
-                keymap::rebind(&next, cx);
-                cx.set_global(Current(next));
-                self.messages.remove("enabled");
+        match result {
+            Ok(next) => {
+                self.install(next, cx);
+                self.enabled_error = None;
             }
-            Err(error) => {
-                self.messages.insert("enabled", format!("cannot save keymap.txt: {error}"));
-            }
+            Err(error) => self.enabled_error = Some(save_failed(&error)),
         }
         cx.notify();
     }
@@ -144,7 +156,7 @@ impl Render for Settings {
         let list = rows.into_iter().enumerate().map(|(index, (name, key))| {
             let recording = self.recording == Some(name);
             let shown = if recording { "Press a key...".to_owned() } else { key };
-            let (clear_view, reset_view) = (view.clone(), view.clone());
+            let view = view.clone();
             div()
                 .id(("setting", index))
                 .w_full()
@@ -185,7 +197,7 @@ impl Render for Settings {
                         .map(|message| div().w_full().text_color(danger).child(message.clone())),
                 )
                 .context_menu(move |menu, _, _| {
-                    let (clear_view, reset_view) = (clear_view.clone(), reset_view.clone());
+                    let (clear_view, reset_view) = (view.clone(), view.clone());
                     menu.item(PopupMenuItem::new("Clear").on_click(move |_, _, cx| {
                         clear_view.update(cx, |this, cx| this.clear(name, cx));
                     }))
@@ -193,8 +205,7 @@ impl Render for Settings {
                         reset_view.update(cx, |this, cx| this.reset(name, cx));
                     }))
                 })
-        });
-        let switch_view = view.clone();
+        }).collect::<Vec<_>>();
         div()
             .w_full()
             .flex()
@@ -207,12 +218,10 @@ impl Render for Settings {
                     .label("Keys on")
                     .on_click(move |checked, _, cx| {
                         let checked = *checked;
-                        switch_view.update(cx, |this, cx| this.set_enabled(checked, cx));
+                        view.update(cx, |this, cx| this.set_enabled(checked, cx));
                     }),
             )
-            .children(
-                self.messages.get("enabled").map(|message| div().text_color(danger).child(message.clone())),
-            )
+            .children(self.enabled_error.as_ref().map(|message| div().text_color(danger).child(message.clone())))
             .child(Label::new("Click a key, then press the new key. Escape cancels. Right-click a row to clear it or reset it.").text_color(muted))
             .child(
                 div()

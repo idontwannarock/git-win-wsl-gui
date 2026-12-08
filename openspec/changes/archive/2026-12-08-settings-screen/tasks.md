@@ -26,3 +26,11 @@
 ## 5. Docs
 
 - [x] 5.1 README section for the settings screen; `openspec/follow-ups.md` 8.38 and 8.40 notes
+
+## 6. Review fixes
+
+- [x] 6.1 One rule for the library clash: `library_contexts` serves `set_key` and `library_clashes`
+- [x] 6.2 `change_key` and `change_enabled` take `&Keymap` and return the new keymap; one clone less; `set_enabled` and its test removed; the write of `edited` in `set_key` removed
+- [x] 6.3 A missing folder of `keymap.txt` shows its error (it was removed at once for a recording row, and silent for the switch); the error of the switch has its own field; a new recording clears the old messages
+- [x] 6.4 `kept_library` builds its lists once; tests call `set_key` directly
+- [x] 6.5 Known and accepted: a hand-edited `keymap.txt` with a clash (`branch.rename = f3` and `branch.checkout = f3`) is reverted in memory at start, but the line of the other action stays in the file. A change in the dialog edits only its own line, so after a restart the other action may get the key the dialog never showed
