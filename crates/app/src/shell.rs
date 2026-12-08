@@ -62,9 +62,14 @@ impl Shell {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let focus_lost = cx.on_focus_lost(window, |this, window, cx| {
-            if !window.has_active_dialog(cx) {
-                this.focus_active(window, cx);
+            if window.has_active_dialog(cx) {
+                return;
             }
+            match window.focus_lost_restore_target(cx) {
+                Some(handle) => window.focus(&handle, cx),
+                None => this.focus_active(window, cx),
+            }
+            cx.notify();
         });
         Self { focus, tabs: TabList::new(), _activation: activation, _poll: poll, _focus_lost: focus_lost }
     }
