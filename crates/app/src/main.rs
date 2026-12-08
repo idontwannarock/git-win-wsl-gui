@@ -8,6 +8,7 @@ mod keyboard;
 mod keymap;
 mod motion;
 mod repo_view;
+mod settings;
 mod shell;
 mod sync;
 mod tab_list;
@@ -54,6 +55,7 @@ fn main() {
         gpui_component::init(cx);
         keymap::record_library_clashes(&keymap, cx);
         cx.bind_keys(keymap::key_bindings(&keymap, cx));
+        cx.set_global(keymap::Current(keymap));
         motion::follow_system(cx);
         theme::load_fonts(cx);
         theme::apply(cx);
