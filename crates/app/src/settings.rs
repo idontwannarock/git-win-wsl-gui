@@ -128,7 +128,7 @@ impl Settings {
 
     fn reset(&mut self, name: &'static str, cx: &mut Context<Self>) {
         let default = cx.global::<Current>().0.bindings.iter().find(|binding| binding.row.name == name);
-        let default = default.map(|binding| binding.row.key);
+        let default = default.and_then(|binding| binding.row.key);
         self.recording = None;
         self.apply(name, default, cx);
     }
