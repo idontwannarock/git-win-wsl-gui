@@ -50,7 +50,7 @@ While the user records a key, the system SHALL refuse a key that another action 
 - **THEN** the row shows the library context as the owner, and nothing changes
 
 ### Requirement: Clear and reset
-A right-click menu on a row SHALL have `Clear` and `Reset to default`. `Clear` SHALL write `name = none`. `Reset to default` SHALL write the default key. The default key that another action holds SHALL be refused as in a record. The menu SHALL be the only place of these two actions.
+A right-click menu on a row SHALL have `Clear` and `Reset to default`. `Clear` SHALL write `name = none`. `Reset to default` SHALL write the default key, or `name = none` when the action has no default key. The default key that another action holds SHALL be refused as in a record. The menu SHALL be the only place of these two actions.
 
 #### Scenario: Clear a key
 - **WHEN** the user chooses `Clear` on the row `working.discard`

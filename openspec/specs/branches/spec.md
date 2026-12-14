@@ -2,7 +2,9 @@
 
 ## Purpose
 List local and remote branches, check one out, create a branch, rename a local branch, and delete a local or remote branch.
+
 ## Requirements
+
 ### Requirement: Branch list
 The system SHALL list local branches and remote branches in a side panel. The current branch SHALL be marked.
 
@@ -34,7 +36,7 @@ The system SHALL let the user check out a local branch by double-click, by the k
 - **THEN** the item `Checkout` is grey
 
 ### Requirement: Create branch
-The system SHALL let the user create a local branch with a box in the branch panel. The user SHALL open the box with the item `New branch` in the right-click menu of the branch panel (the header "Branches" or the empty part under the rows), with the key `Insert` when the branch list has focus, or with the item `Create branch here` in the right-click menu of a commit row or of a branch row. The box SHALL have the title "New branch", the line "Start: `<place>`" (the short commit id, or the branch name) or "Start: the current commit" when no place was chosen, an input, and the buttons `Create` and `Cancel`. The new branch SHALL start at that place and SHALL be checked out. The system SHALL NOT create a branch when the trimmed name is empty, or when Git refuses the name or the start point. When no box is open, the branch panel SHALL show no name input and no `Create` button. The items and keys that open a box SHALL do nothing while a command runs, and the item `New branch` SHALL be grey.
+The system SHALL let the user create a local branch with a box in the branch panel. The user SHALL open the box with the item `New branch` in the right-click menu of the branch panel (the header "Branches" or the empty part under the rows), with the key of the action `branch.create` when the branch list has focus (the action has no default key), or with the item `Create branch here` in the right-click menu of a commit row or of a branch row. The box SHALL have the title "New branch", the line "Start: `<place>`" (the short commit id, or the branch name) or "Start: the current commit" when no place was chosen, an input, and the buttons `Create` and `Cancel`. The new branch SHALL start at that place and SHALL be checked out. The system SHALL NOT create a branch when the trimmed name is empty, or when Git refuses the name or the start point. When no box is open, the branch panel SHALL show no name input and no `Create` button. The items and keys that open a box SHALL do nothing while a command runs, and the item `New branch` SHALL be grey.
 
 #### Scenario: Create
 - **WHEN** the user right-clicks the branch panel, chooses `New branch`, types `topic`, and presses `Create`
@@ -45,7 +47,7 @@ The system SHALL let the user create a local branch with a box in the branch pan
 - **THEN** the branch panel shows the header, the list, and no input and no button
 
 #### Scenario: Create by key
-- **WHEN** the branch list has focus and the user presses `Insert`
+- **WHEN** the user gave `branch.create` a key, the branch list has focus, and the user presses that key
 - **THEN** the create box opens with "Start: the current commit"
 
 #### Scenario: Work-tree changes stay

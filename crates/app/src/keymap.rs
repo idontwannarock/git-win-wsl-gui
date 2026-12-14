@@ -57,7 +57,7 @@ impl Region {
 pub struct Row {
     pub name: &'static str,
     pub action: fn() -> Box<dyn Action>,
-    pub key: &'static str,
+    pub key: Option<&'static str>,
     pub regions: &'static [Region],
 }
 
@@ -71,89 +71,89 @@ const ALL_LISTS: &[Region] = &[
 const CHANGE_LISTS: &[Region] = &[Region::StagedList, Region::UnstagedList];
 
 const TABLE: &[Row] = &[
-    Row { name: "focus.next", action: || Box::new(FocusNext), key: "tab", regions: &[Region::Window] },
+    Row { name: "focus.next", action: || Box::new(FocusNext), key: Some("tab"), regions: &[Region::Window] },
     Row {
         name: "focus.previous",
         action: || Box::new(FocusPrevious),
-        key: "shift-tab",
+        key: Some("shift-tab"),
         regions: &[Region::Window],
     },
-    Row { name: "list.previous", action: || Box::new(ListPrevious), key: "up", regions: ALL_LISTS },
-    Row { name: "list.next", action: || Box::new(ListNext), key: "down", regions: ALL_LISTS },
+    Row { name: "list.previous", action: || Box::new(ListPrevious), key: Some("up"), regions: ALL_LISTS },
+    Row { name: "list.next", action: || Box::new(ListNext), key: Some("down"), regions: ALL_LISTS },
     Row {
         name: "branch.checkout",
         action: || Box::new(BranchCheckout),
-        key: "enter",
+        key: Some("enter"),
         regions: &[Region::BranchList],
     },
     Row {
         name: "branch.delete",
         action: || Box::new(BranchDelete),
-        key: "delete",
+        key: Some("delete"),
         regions: &[Region::BranchList],
     },
     Row {
         name: "branch.rename",
         action: || Box::new(BranchRename),
-        key: "f2",
+        key: Some("f2"),
         regions: &[Region::BranchList],
     },
     Row {
         name: "branch.create",
         action: || Box::new(BranchCreate),
-        key: "insert",
+        key: None,
         regions: &[Region::BranchList],
     },
     Row {
         name: "branch.create_here",
         action: || Box::new(BranchCreateHere),
-        key: "ctrl-b",
+        key: None,
         regions: &[Region::BranchList, Region::HistoryList],
     },
-    Row { name: "working.toggle", action: || Box::new(WorkingToggle), key: "space", regions: CHANGE_LISTS },
+    Row { name: "working.toggle", action: || Box::new(WorkingToggle), key: Some("space"), regions: CHANGE_LISTS },
     Row {
         name: "working.discard",
         action: || Box::new(WorkingDiscard),
-        key: "delete",
+        key: Some("delete"),
         regions: &[Region::UnstagedList],
     },
     Row {
         name: "working.discard_all",
         action: || Box::new(WorkingDiscardAll),
-        key: "ctrl-shift-d",
+        key: None,
         regions: &[Region::UnstagedList],
     },
     Row {
         name: "working.remove_untracked",
         action: || Box::new(WorkingRemoveUntracked),
-        key: "ctrl-shift-u",
+        key: None,
         regions: &[Region::UnstagedList],
     },
     Row {
         name: "working.discard_hunk",
         action: || Box::new(WorkingDiscardHunk),
-        key: "ctrl-shift-h",
+        key: None,
         regions: &[Region::ChangesDiff],
     },
     Row {
         name: "working.discard_lines",
         action: || Box::new(WorkingDiscardLines),
-        key: "ctrl-shift-l",
+        key: None,
         regions: &[Region::ChangesDiff],
     },
-    Row { name: "tab.next", action: || Box::new(TabNext), key: "ctrl-tab", regions: &[Region::Window] },
+    Row { name: "tab.next", action: || Box::new(TabNext), key: Some("ctrl-tab"), regions: &[Region::Window] },
     Row {
         name: "tab.previous",
         action: || Box::new(TabPrevious),
-        key: "ctrl-shift-tab",
+        key: Some("ctrl-shift-tab"),
         regions: &[Region::Window],
     },
-    Row { name: "tab.close", action: || Box::new(TabClose), key: "ctrl-w", regions: &[Region::Window] },
-    Row { name: "tab.open", action: || Box::new(TabOpen), key: "ctrl-t", regions: &[Region::Window] },
+    Row { name: "tab.close", action: || Box::new(TabClose), key: Some("ctrl-w"), regions: &[Region::Window] },
+    Row { name: "tab.open", action: || Box::new(TabOpen), key: Some("ctrl-t"), regions: &[Region::Window] },
     Row {
         name: "settings.open",
         action: || Box::new(SettingsOpen),
-        key: "ctrl-,",
+        key: Some("ctrl-,"),
         regions: &[Region::Window],
     },
 ];
@@ -236,12 +236,12 @@ impl Keymap {
             for index in reverting {
                 let binding = &mut self.bindings[index];
                 self.problems.push(format!(
-                    "{} = {} clashes with another action; the default key {} stays",
+                    "{} = {} clashes with another action; the action goes back to its default: {}",
                     binding.row.name,
                     binding.key.as_deref().unwrap_or_default(),
-                    binding.row.key
+                    binding.row.key.unwrap_or("none")
                 ));
-                binding.key = Some(binding.row.key.to_owned());
+                binding.key = binding.row.key.map(str::to_owned);
                 binding.edited = false;
             }
         }
@@ -281,7 +281,7 @@ impl Keymap {
                 return Err(Refusal::Action(owner.row.name));
             }
             let contexts = library_contexts(library, key);
-            if key != row.key && !contexts.is_empty() {
+            if Some(key.as_str()) != row.key && !contexts.is_empty() {
                 return Err(Refusal::Library(contexts.join(", ")));
             }
         }
@@ -366,7 +366,7 @@ fn decode(text: &str) -> Keymap {
         enabled: true,
         bindings: TABLE
             .iter()
-            .map(|row| Binding { row, key: Some(row.key.to_owned()), edited: false })
+            .map(|row| Binding { row, key: row.key.map(str::to_owned), edited: false })
             .collect(),
         problems: Vec::new(),
     };
@@ -598,7 +598,7 @@ fn library_clashes(keymap: &Keymap, library: &[LibraryKey]) -> Vec<String> {
         return lines;
     }
     let changed = keymap.bindings.iter().filter(|binding| {
-        binding.edited && binding.key.as_deref() != Some(binding.row.key)
+        binding.edited && binding.key.as_deref() != binding.row.key
     });
     for binding in changed {
         let Some(key) = &binding.key else {
@@ -879,7 +879,7 @@ mod tests {
     fn an_open_menu_swallows_the_keys_of_every_region_that_it_does_not_bind_itself() {
         let swallowed = swallowed_by_menu(&decode(""), &bound_by_menu());
 
-        for key in ["delete", "f2", "insert", "ctrl-b", "space", "ctrl-w", "ctrl-t", "tab", "ctrl-tab", "ctrl-,"] {
+        for key in ["delete", "f2", "space", "ctrl-w", "ctrl-t", "tab", "ctrl-tab", "ctrl-,"] {
             assert!(swallowed.iter().any(|swallowed| swallowed == key), "{key} reaches the list behind the menu");
         }
         for key in bound_by_menu() {
@@ -969,7 +969,8 @@ mod tests {
 
     #[test]
     fn the_default_keys_give_no_library_line() {
-        let every_default: Vec<_> = TABLE.iter().map(|row| library("PopupMenu", row.key)).collect();
+        let every_default: Vec<_> =
+            TABLE.iter().filter_map(|row| row.key).map(|key| library("PopupMenu", key)).collect();
 
         assert!(library_clashes(&decode(""), &every_default).is_empty());
     }
@@ -1022,7 +1023,7 @@ mod tests {
             .iter()
             .map(|row| {
                 let regions: Vec<&str> = row.regions.iter().map(|region| region.context()).collect();
-                format!("| `{}` | `{}` | {} |", row.name, row.key, regions.join(", "))
+                format!("| `{}` | `{}` | {} |", row.name, row.key.unwrap_or("none"), regions.join(", "))
             })
             .collect();
 
@@ -1120,20 +1121,39 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_items_without_a_key_have_a_default_key() {
+    fn the_rare_actions_have_no_default_key_and_keep_their_regions() {
         let keymap = decode("");
 
-        assert_eq!(key(&keymap, "working.discard_all").as_deref(), Some("ctrl-shift-d"));
-        assert_eq!(key(&keymap, "working.remove_untracked").as_deref(), Some("ctrl-shift-u"));
-        assert_eq!(key(&keymap, "branch.create_here").as_deref(), Some("ctrl-b"));
-        let create_here = TABLE.iter().find(|row| row.name == "branch.create_here").unwrap();
-        assert_eq!(create_here.regions, [Region::BranchList, Region::HistoryList]);
-        assert_eq!(key(&keymap, "working.discard_hunk").as_deref(), Some("ctrl-shift-h"));
-        assert_eq!(key(&keymap, "working.discard_lines").as_deref(), Some("ctrl-shift-l"));
-        for name in ["working.discard_hunk", "working.discard_lines"] {
+        for (name, regions) in [
+            ("branch.create", &[Region::BranchList][..]),
+            ("branch.create_here", &[Region::BranchList, Region::HistoryList][..]),
+            ("working.discard_all", &[Region::UnstagedList][..]),
+            ("working.remove_untracked", &[Region::UnstagedList][..]),
+            ("working.discard_hunk", &[Region::ChangesDiff][..]),
+            ("working.discard_lines", &[Region::ChangesDiff][..]),
+        ] {
+            assert_eq!(key(&keymap, name), None, "{name}");
             let row = TABLE.iter().find(|row| row.name == name).unwrap();
-            assert_eq!(row.regions, [Region::ChangesDiff], "{name}");
+            assert_eq!(row.regions, regions, "{name}");
         }
+    }
+
+    #[test]
+    fn a_line_gives_a_key_to_an_action_without_a_default_key() {
+        let keymap = decode("working.discard_all = ctrl-shift-d");
+
+        assert_eq!(key(&keymap, "working.discard_all").as_deref(), Some("ctrl-shift-d"));
+        assert!(keymap.problems.is_empty());
+    }
+
+    #[test]
+    fn a_key_that_a_library_binds_is_refused_for_an_action_without_a_default_key() {
+        let mut keymap = decode("");
+
+        let refused = keymap.set_key("branch.create", Some("f3"), &[library("PopupMenu", "f3")]);
+
+        assert_eq!(refused, Err(Refusal::Library("PopupMenu".to_owned())));
+        assert_eq!(key(&keymap, "branch.create"), None);
     }
 
     #[test]
@@ -1157,7 +1177,7 @@ mod tests {
         let keymap = decode("");
 
         assert!(clashing(&keymap.bindings).is_empty());
-        for binding in &keymap.bindings {
+        for binding in keymap.bindings.iter().filter(|binding| binding.key.is_some()) {
             let key = binding.key.as_deref().unwrap();
             assert_eq!(normalized(key).as_deref(), Some(key), "{}", binding.row.name);
         }
@@ -1278,7 +1298,7 @@ mod tests {
     fn two_lines_with_one_key_in_two_spellings_are_both_ignored() {
         let keymap = decode("branch.create = ctrl-shift-x\nbranch.rename = shift-ctrl-x");
 
-        assert_eq!(key(&keymap, "branch.create").as_deref(), Some("insert"));
+        assert_eq!(key(&keymap, "branch.create"), None);
         assert_eq!(key(&keymap, "branch.rename").as_deref(), Some("f2"));
         assert!(mentions(&keymap, "ctrl-shift-x"));
     }
