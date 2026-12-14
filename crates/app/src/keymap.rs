@@ -479,10 +479,7 @@ fn swallowed_by_menu(keymap: &Keymap, menu_keys: &[String]) -> Vec<String> {
 }
 
 fn menu_unbindings(keymap: &Keymap, menu_keys: &[String], cx: &App) -> Vec<KeyBinding> {
-    let Ok(context) = KeyBindingContextPredicate::parse(MENU_CONTEXT) else {
-        return Vec::new();
-    };
-    let context = Rc::new(context);
+    let context = Rc::new(KeyBindingContextPredicate::parse(MENU_CONTEXT).expect("the menu context parses"));
     swallowed_by_menu(keymap, menu_keys)
         .iter()
         .filter_map(|key| {
@@ -874,35 +871,40 @@ mod tests {
         assert_eq!(names(&kept), names(&library_bindings));
     }
 
-    fn menu_keys() -> Vec<String> {
+    fn bound_by_menu() -> Vec<String> {
         ["up", "down", "left", "right", "enter", "escape"].map(str::to_owned).to_vec()
     }
 
     #[test]
     fn an_open_menu_swallows_the_keys_of_every_region_that_it_does_not_bind_itself() {
-        let swallowed = swallowed_by_menu(&decode(""), &menu_keys());
+        let swallowed = swallowed_by_menu(&decode(""), &bound_by_menu());
 
         for key in ["delete", "f2", "insert", "ctrl-b", "space", "ctrl-w", "ctrl-t", "tab", "ctrl-tab", "ctrl-,"] {
             assert!(swallowed.iter().any(|swallowed| swallowed == key), "{key} reaches the list behind the menu");
         }
-        for key in menu_keys() {
+        for key in bound_by_menu() {
             assert!(!swallowed.contains(&key), "{key} is a key of the menu");
         }
     }
 
     #[test]
     fn an_open_menu_swallows_a_key_that_the_user_moved_to_and_not_the_one_left() {
-        let swallowed = swallowed_by_menu(&decode("branch.delete = f9"), &menu_keys());
+        let swallowed = swallowed_by_menu(&decode("branch.delete = f9"), &bound_by_menu());
 
         assert!(swallowed.iter().any(|key| key == "f9"));
         assert!(swallowed.iter().any(|key| key == "delete"));
-        let removed = swallowed_by_menu(&decode("branch.rename = none"), &menu_keys());
+        let removed = swallowed_by_menu(&decode("branch.rename = none"), &bound_by_menu());
         assert!(!removed.iter().any(|key| key == "f2"));
     }
 
     #[test]
+    fn the_context_of_the_menu_is_one_that_gpui_parses() {
+        assert!(KeyBindingContextPredicate::parse(MENU_CONTEXT).is_ok());
+    }
+
+    #[test]
     fn a_key_that_two_actions_share_is_swallowed_once() {
-        let swallowed = swallowed_by_menu(&decode(""), &menu_keys());
+        let swallowed = swallowed_by_menu(&decode(""), &bound_by_menu());
 
         assert_eq!(swallowed.iter().filter(|key| *key == "delete").count(), 1);
     }

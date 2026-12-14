@@ -130,7 +130,7 @@ The system SHALL give the focus back to the closest element that is still shown 
 - **THEN** no tab closes
 
 ### Requirement: An open menu swallows the keys of the app
-The system SHALL NOT run any action of the app keymap (the list keys and the keys of the region `Window`) while a right-click menu is open, except the keys that the menu binds itself (`up`, `down`, `left`, `right`, `enter`, `escape`). The menu SHALL stay open when such a key is pressed. This SHALL hold for a key that the user rebinds, and SHALL NOT apply when the keymap is off.
+The system SHALL NOT run any action of the app keymap while a right-click menu is open, except through the keys that the menu binds itself (for example `up`, `down`, `enter`, `escape`). This covers the keys of every region, the region `Window` too. The menu SHALL stay open when such a key is pressed. This SHALL hold for a key that the user rebinds.
 
 #### Scenario: A list key with a menu open
 - **WHEN** the branch `topic` is selected, the user right-clicks `wip`, and presses `Delete`
@@ -147,4 +147,8 @@ The system SHALL NOT run any action of the app keymap (the list keys and the key
 #### Scenario: The menu is closed
 - **WHEN** the user presses `escape` to close the menu and then `delete` in the branch list
 - **THEN** the dialog "Delete" opens for the selected branch
+
+#### Scenario: A rebound key
+- **WHEN** the user sets `branch.delete = f9`, right-clicks a branch, and presses `f9`
+- **THEN** no dialog opens and the menu stays open
 

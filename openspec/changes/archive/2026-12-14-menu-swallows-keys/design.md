@@ -1,17 +1,17 @@
 ## Context
 
-All six right-click menus of the app use `ContextMenuExt::context_menu`, so they all open a `PopupMenu`. The menu is a `deferred(anchored(...))` child of the trigger element. The key context of the trigger (for example `BranchList`) stays in the dispatch path, and the key context `PopupMenu` is deeper than it. gpui picks the binding of the deepest context first. A `NoAction` binding in a deeper context disables the key for the shallower ones; the app already uses this for `Root` (`tab`) and `Diff`.
+All right-click menus of the app (eight `context_menu` sites: seven in the main window, one in the settings dialog) use `ContextMenuExt::context_menu`, so they all open a `PopupMenu`. The menu is a `deferred(anchored(...))` child of the trigger element. The key context of the trigger (for example `BranchList`) stays in the dispatch path, and the key context `PopupMenu` is deeper than it. gpui picks the binding of the deepest context first. A `NoAction` binding in a deeper context disables the key for the shallower ones; the app already uses this for `Root` (`tab`) and `Diff`.
 
 ## Decisions
 
 ### Swallow in the menu context, with `NoAction`
-`key_bindings` adds one `NoAction` binding in the context `PopupMenu` for every key of the keymap that the menu does not bind itself. One rule covers all six menus and both kinds of keys (list keys and the keys of the region `Window`).
+`key_bindings` adds one `NoAction` binding in the context `PopupMenu` for every key of the keymap that the menu does not bind itself. One rule covers all the menus and both kinds of keys (list keys and the keys of the region `Window`).
 
 Why (model-the-domain, minimize-reader-load): the rule "a menu that is open owns the keyboard" is one structure, not a check in each list or in each action handler. It is the same mechanism as the existing `library_unbindings`.
 
 Tried and dropped:
 - Close the menu on an unknown key: the user wanted nothing to happen, and the key would be lost.
-- A check in each handler (`if menu_open`): 7 lists and 20 actions, and the next action would bring the bug back.
+- A check in each handler (`if menu_open`): 7 regions and 20 actions, and the next action would bring the bug back.
 - Only the list keys: `ctrl-w` would still close a tab behind the menu. One rule for all is simpler.
 
 ### The keys come from the keymap and from the library
@@ -32,4 +32,4 @@ With the keymap off `key_bindings` returns before it adds them: the app binds no
 - The order of the bindings is not covered by a unit test (`key_bindings` needs an `App`); only the real-key check covers it.
 - `KeyBinding::load` fails on a key that gpui cannot parse. The key is skipped; the same keys are bound with `key_binding` for the app, which records a failure in the trace.
 - A key that a user binds to an action and that the library menu also binds (`up`, `down`, `left`, `right`, `enter`, `escape`) is not swallowed: the menu uses it. This is the same rule that refuses such keys for a rebind (`Refusal::Library`).
-- A menu from the library inside another dialog (not used by the app now) would also swallow the keys. The app has none.
+- The menu `Clear` / `Reset to default` inside the settings dialog (`settings.rs:199`) swallows the keys of the app too. The menu keeps `escape` and `enter`, so nothing it needs is blocked. It was not pressed by hand.
