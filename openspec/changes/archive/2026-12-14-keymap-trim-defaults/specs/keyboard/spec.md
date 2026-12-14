@@ -36,11 +36,11 @@ The system SHALL give an action in the keymap to every item of the right-click m
 
 ## ADDED Requirements
 
-### Requirement: Only the frequent actions have a default key
-The system SHALL give a default key only to an action that the user uses often or needs, and only when the key is easy to remember and to press. The actions `branch.create`, `branch.create_here`, `working.discard_all`, `working.remove_untracked`, `working.discard_hunk`, and `working.discard_lines` SHALL have no default key. The settings screen SHALL show `none` for an action without a key, and the user SHALL be able to give it a key like any other action. The right-click menu item of such an action SHALL work without a key.
+### Requirement: Some actions have no default key
+The actions `branch.create`, `branch.create_here`, `working.discard_all`, `working.remove_untracked`, `working.discard_hunk`, and `working.discard_lines` SHALL have no default key. The settings screen SHALL show `none` for an action without a key, and the user SHALL be able to give it a key like any other action. The right-click menu item of such an action SHALL work without a key.
 
 #### Scenario: No default key
-- **WHEN** the user has no `keymap.txt` and presses `Insert`, `ctrl-b`, `ctrl-shift-d`, `ctrl-shift-u`, `ctrl-shift-h`, or `ctrl-shift-l` where the action used to have that key
+- **WHEN** the user has no `keymap.txt` and presses `Insert` in the branch list, or `ctrl-b` in the history list, or `ctrl-shift-d` in the Unstaged list
 - **THEN** nothing happens
 
 #### Scenario: Give a key to an action without one

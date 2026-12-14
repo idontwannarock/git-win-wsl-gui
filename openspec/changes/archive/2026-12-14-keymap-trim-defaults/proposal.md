@@ -1,6 +1,6 @@
 ## Why
 
-The keymap gives a default key to every action, even to rare ones whose key is hard to remember or to press: `Insert` (no such key on many laptops), `ctrl-b`, and four `ctrl-shift` chords. The keys that are easy to remember and to press should stay free for the actions that the user needs often. The manual-features roadmap (follow-ups 8.42) adds about ten more actions, and the same rule must apply to them: only the frequent actions get a default key.
+The keymap gives a default key to every action, even to rare ones whose key is hard to remember or to press: `Insert` (no such key on many laptops), `ctrl-b`, and four `ctrl-shift` chords. The keys that are easy to remember and to press should stay free for the actions that the user needs often. The manual-features roadmap (follow-ups 8.42) adds many more actions, and the same rule must apply to them: only the frequent actions get a default key.
 
 ## What Changes
 
@@ -15,6 +15,7 @@ The keymap gives a default key to every action, even to rare ones whose key is h
 - `keyboard`: an action may have no default key; the menu actions have no default key; new requirement "Only the frequent actions have a default key".
 - `branches`: the create box opens with the key of `branch.create`, which has no default key.
 - `ui-theme`: "Keyboard access" says that the user can give every action a key, and lists the default keys that remain.
+- `settings-screen`: `Reset to default` writes `none` for an action without a default key.
 
 ## Impact
 

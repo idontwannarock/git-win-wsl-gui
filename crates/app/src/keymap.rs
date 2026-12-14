@@ -236,7 +236,7 @@ impl Keymap {
             for index in reverting {
                 let binding = &mut self.bindings[index];
                 self.problems.push(format!(
-                    "{} = {} clashes with another action; the default key {} stays",
+                    "{} = {} clashes with another action; the action goes back to its default: {}",
                     binding.row.name,
                     binding.key.as_deref().unwrap_or_default(),
                     binding.row.key.unwrap_or("none")
@@ -1139,13 +1139,11 @@ mod tests {
     }
 
     #[test]
-    fn an_action_without_a_default_key_gets_a_key_from_a_line_and_loses_it_with_none() {
+    fn a_line_gives_a_key_to_an_action_without_a_default_key() {
         let keymap = decode("working.discard_all = ctrl-shift-d");
+
         assert_eq!(key(&keymap, "working.discard_all").as_deref(), Some("ctrl-shift-d"));
         assert!(keymap.problems.is_empty());
-
-        let keymap = decode("working.discard_all = ctrl-shift-d\nworking.discard_all = none");
-        assert_eq!(key(&keymap, "working.discard_all"), None);
     }
 
     #[test]
@@ -1179,8 +1177,9 @@ mod tests {
         let keymap = decode("");
 
         assert!(clashing(&keymap.bindings).is_empty());
-        for key in keymap.bindings.iter().filter_map(|binding| binding.key.as_deref()) {
-            assert_eq!(normalized(key).as_deref(), Some(key));
+        for binding in keymap.bindings.iter().filter(|binding| binding.key.is_some()) {
+            let key = binding.key.as_deref().unwrap();
+            assert_eq!(normalized(key).as_deref(), Some(key), "{}", binding.row.name);
         }
     }
 

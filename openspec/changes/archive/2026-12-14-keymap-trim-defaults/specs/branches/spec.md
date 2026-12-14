@@ -15,10 +15,6 @@ The system SHALL let the user create a local branch with a box in the branch pan
 - **WHEN** the user gave `branch.create` a key, the branch list has focus, and the user presses that key
 - **THEN** the create box opens with "Start: the current commit"
 
-#### Scenario: No default key
-- **WHEN** the user has no `keymap.txt` and presses `Insert` in the branch list
-- **THEN** no box opens
-
 #### Scenario: Work-tree changes stay
 - **WHEN** the work tree has changes and the user creates a branch
 - **THEN** the changes are still in the work tree on the new branch

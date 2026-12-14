@@ -20,3 +20,5 @@ Pure functions on the decoded keymap: `decode("")` has no key for the six rows a
 
 - A user who used one of the six keys loses it. Accepted: the app is at 0.x and the user decided it.
 - The spec text of `branches` and `ui-theme` named `Insert`; both are modified in this change.
+- A user who pressed `Reset to default` on one of the six actions earlier has a line such as `branch.create = insert` in `keymap.txt`. A line wins, so that user keeps the old key. This is the rule of the file, not a defect of the trim.
+- When a line of one of the six clashes with another action, the action goes back to its default, which is no key. The log line says "goes back to its default: none".

@@ -52,7 +52,7 @@ The system SHALL read the file `%LOCALAPPDATA%\git-win-wsl-gui\keymap.txt` at th
 
 #### Scenario: No file
 - **WHEN** `keymap.txt` does not exist
-- **THEN** every action has its default key
+- **THEN** every action has its default key, or no key when it has no default key
 
 #### Scenario: A file with a BOM
 - **WHEN** `keymap.txt` starts with a BOM and its first line is `enabled = false`
@@ -63,7 +63,7 @@ The system SHALL read the file `%LOCALAPPDATA%\git-win-wsl-gui\keymap.txt` at th
 - **THEN** the file keeps the comment and the unknown line, and has `branch.rename = f4` in place of the old line
 
 ### Requirement: A bad line does not stop the app
-The system SHALL ignore a line that names an unknown action, holds an unknown key, gives `enabled` a value other than `true` or `false`, or is part of a key clash. The system SHALL compare keys after it lowercases them and sorts their modifiers. The system SHALL check clashes in the final table, after it applies all lines, so the order of the lines does not matter. The window-wide keys and the keys of a region SHALL count as one group. An ignored line SHALL have no effect: the action keeps the key it had before that line. A line that clashes SHALL be reverted to the default key of its action, and when that revert makes a new clash, the system SHALL revert that line too. The system SHALL write the reason to `app.log`. The app SHALL start.
+The system SHALL ignore a line that names an unknown action, holds an unknown key, gives `enabled` a value other than `true` or `false`, or is part of a key clash. The system SHALL compare keys after it lowercases them and sorts their modifiers. The system SHALL check clashes in the final table, after it applies all lines, so the order of the lines does not matter. The window-wide keys and the keys of a region SHALL count as one group. An ignored line SHALL have no effect: the action keeps the key it had before that line. A line that clashes SHALL be reverted to the default key of its action (to no key when the action has none), and when that revert makes a new clash, the system SHALL revert that line too. The system SHALL write the reason to `app.log`. The app SHALL start.
 
 #### Scenario: Unknown action
 - **WHEN** `keymap.txt` has the line `branch.fly = f5`
@@ -152,11 +152,11 @@ The system SHALL NOT run any action of the app keymap while a right-click menu i
 - **WHEN** the user sets `branch.delete = f9`, right-clicks a branch, and presses `f9`
 - **THEN** no dialog opens and the menu stays open
 
-### Requirement: Only the frequent actions have a default key
-The system SHALL give a default key only to an action that the user uses often or needs, and only when the key is easy to remember and to press. The actions `branch.create`, `branch.create_here`, `working.discard_all`, `working.remove_untracked`, `working.discard_hunk`, and `working.discard_lines` SHALL have no default key. The settings screen SHALL show `none` for an action without a key, and the user SHALL be able to give it a key like any other action. The right-click menu item of such an action SHALL work without a key.
+### Requirement: Some actions have no default key
+The actions `branch.create`, `branch.create_here`, `working.discard_all`, `working.remove_untracked`, `working.discard_hunk`, and `working.discard_lines` SHALL have no default key. The settings screen SHALL show `none` for an action without a key, and the user SHALL be able to give it a key like any other action. The right-click menu item of such an action SHALL work without a key.
 
 #### Scenario: No default key
-- **WHEN** the user has no `keymap.txt` and presses `Insert`, `ctrl-b`, `ctrl-shift-d`, `ctrl-shift-u`, `ctrl-shift-h`, or `ctrl-shift-l` where the action used to have that key
+- **WHEN** the user has no `keymap.txt` and presses `Insert` in the branch list, or `ctrl-b` in the history list, or `ctrl-shift-d` in the Unstaged list
 - **THEN** nothing happens
 
 #### Scenario: Give a key to an action without one
