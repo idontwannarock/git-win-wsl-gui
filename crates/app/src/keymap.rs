@@ -464,6 +464,37 @@ fn library_unbindings(keymap_enabled: bool) -> Vec<KeyBinding> {
     bindings
 }
 
+const MENU_CONTEXT: &str = "PopupMenu";
+
+fn swallowed_by_menu(keymap: &Keymap, menu_keys: &[String]) -> Vec<String> {
+    let mut keys: Vec<String> = keymap
+        .bindings
+        .iter()
+        .filter_map(|binding| binding.key.clone())
+        .filter(|key| !menu_keys.contains(key))
+        .collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}
+
+fn menu_unbindings(keymap: &Keymap, menu_keys: &[String], cx: &App) -> Vec<KeyBinding> {
+    let Ok(context) = KeyBindingContextPredicate::parse(MENU_CONTEXT) else {
+        return Vec::new();
+    };
+    let context = Rc::new(context);
+    swallowed_by_menu(keymap, menu_keys)
+        .iter()
+        .filter_map(|key| {
+            KeyBinding::load(key, Box::new(NoAction), Some(context.clone()), false, None, cx).ok()
+        })
+        .collect()
+}
+
+fn menu_keys(cx: &App) -> Vec<String> {
+    library_keys(cx).into_iter().filter(|bound| bound.context == MENU_CONTEXT).map(|bound| bound.key).collect()
+}
+
 pub fn key_bindings(keymap: &Keymap, cx: &App) -> Vec<KeyBinding> {
     let mut bindings = library_unbindings(keymap.enabled);
     if !keymap.enabled {
@@ -482,6 +513,7 @@ pub fn key_bindings(keymap: &Keymap, cx: &App) -> Vec<KeyBinding> {
             }
         }
     }
+    bindings.extend(menu_unbindings(keymap, &menu_keys(cx), cx));
     bindings
 }
 
@@ -491,13 +523,18 @@ fn same_place(first: &KeyBinding, second: &KeyBinding) -> bool {
             == second.predicate().map(|predicate| predicate.to_string())
 }
 
+fn is_menu_context(binding: &KeyBinding) -> bool {
+    binding.predicate().is_some_and(|predicate| predicate.to_string() == MENU_CONTEXT)
+}
+
 fn kept_library<'a>(bindings: impl Iterator<Item = &'a KeyBinding>) -> Vec<KeyBinding> {
     let actions: Vec<Box<dyn Action>> = TABLE.iter().map(|row| (row.action)()).collect();
     let unbindings = library_unbindings(false);
     let is_ours = |binding: &KeyBinding| {
         actions.iter().any(|action| action.partial_eq(binding.action()))
             || (binding.action().partial_eq(&NoAction)
-                && unbindings.iter().any(|unbinding| same_place(unbinding, binding)))
+                && (unbindings.iter().any(|unbinding| same_place(unbinding, binding))
+                    || is_menu_context(binding)))
     };
     bindings.filter(|binding| !is_ours(binding)).cloned().collect()
 }
@@ -835,6 +872,53 @@ mod tests {
             list.iter().map(|binding| format!("{}:{:?}", binding.action().name(), binding.predicate().map(|p| p.to_string()))).collect()
         };
         assert_eq!(names(&kept), names(&library_bindings));
+    }
+
+    fn menu_keys() -> Vec<String> {
+        ["up", "down", "left", "right", "enter", "escape"].map(str::to_owned).to_vec()
+    }
+
+    #[test]
+    fn an_open_menu_swallows_the_keys_of_every_region_that_it_does_not_bind_itself() {
+        let swallowed = swallowed_by_menu(&decode(""), &menu_keys());
+
+        for key in ["delete", "f2", "insert", "ctrl-b", "space", "ctrl-w", "ctrl-t", "tab", "ctrl-tab", "ctrl-,"] {
+            assert!(swallowed.iter().any(|swallowed| swallowed == key), "{key} reaches the list behind the menu");
+        }
+        for key in menu_keys() {
+            assert!(!swallowed.contains(&key), "{key} is a key of the menu");
+        }
+    }
+
+    #[test]
+    fn an_open_menu_swallows_a_key_that_the_user_moved_to_and_not_the_one_left() {
+        let swallowed = swallowed_by_menu(&decode("branch.delete = f9"), &menu_keys());
+
+        assert!(swallowed.iter().any(|key| key == "f9"));
+        assert!(swallowed.iter().any(|key| key == "delete"));
+        let removed = swallowed_by_menu(&decode("branch.rename = none"), &menu_keys());
+        assert!(!removed.iter().any(|key| key == "f2"));
+    }
+
+    #[test]
+    fn a_key_that_two_actions_share_is_swallowed_once() {
+        let swallowed = swallowed_by_menu(&decode(""), &menu_keys());
+
+        assert_eq!(swallowed.iter().filter(|key| *key == "delete").count(), 1);
+    }
+
+    #[test]
+    fn the_swallowing_bindings_are_the_ones_of_the_app_and_a_rebind_drops_them() {
+        let all = [
+            KeyBinding::new("enter", LibraryScroll, Some("PopupMenu")),
+            KeyBinding::new("delete", NoAction, Some("PopupMenu")),
+            KeyBinding::new("f2", NoAction, Some("PopupMenu")),
+        ];
+
+        let kept = kept_library(all.iter());
+
+        assert_eq!(kept.len(), 1);
+        assert!(kept[0].action().partial_eq(&LibraryScroll));
     }
 
     #[test]
