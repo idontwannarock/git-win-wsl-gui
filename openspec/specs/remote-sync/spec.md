@@ -65,7 +65,7 @@ While a remote command runs, the system SHALL disable the three remote buttons, 
 - **THEN** the command ends within a few seconds, and the app shows the message of Git
 
 ### Requirement: Stable layout of the result line
-The system SHALL show the result line of a remote command ("Fetching...", "Fetched", "Pulled", "Pushed", or a Git error) below the main area of the repository view. The line SHALL always have the height of one line, also when it has no text. A one-line result SHALL NOT move the toolbar, the branch list, the file lists, the diff, or the commit box.
+The system SHALL show the result line of a remote command ("Fetching...", "Fetched", "Pulled", "Pushed", or a Git error) below the main area of the repository view. The line SHALL always have the height of one line, also when it has no text. The line SHALL also show the name of any other command that runs for 100 ms or more (spec `repo-access`). A one-line result SHALL NOT move the toolbar, the branch list, the file lists, the diff, or the commit box.
 
 #### Scenario: A short result moves nothing
 - **WHEN** the user presses `Fetch` and the command ends with "Fetched"

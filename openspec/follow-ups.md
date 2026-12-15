@@ -3,7 +3,7 @@
 Open work found while building `v1-core` (archived in `openspec/changes/archive/2026-11-24-v1-core/`). Item 8.7 covers the skipped tasks 3.4 and 7.2.
 
 - [x] 8.1 Done: the graph column keeps a fixed width of 8 lanes. A row with more than 8 lanes draws the first 6 and shows `+N` for the rest (`lane_fit` in `crates/app/src/graph.rs`). The column does not grow, because the default window is already taller than a 1080-pixel screen (see 8.22). A reader still cannot follow a hidden lane; a hover or a scroll for the graph column is open work.
-- [ ] 8.2 Show a busy state for staging, commit, checkout, and page loads (spec `repo-access`, "Slow command": more than 100 ms shows a busy state for that panel). Opening a repository and the remote commands (Fetch, Pull, Push) have one today.
+- [x] 8.2 Done in `busy-states`: a command that the user started and that takes 100 ms or more shows its name in the result line ("Committing...", "Staging...", "Checking out..."). The item shrank to commands: the loading texts of the history, the file list, and the diff already existed.
 - [x] 8.3 Closed, not a defect (2026-12-15): the app has one selection and no separate focused row. `Space` in a list that holds no selected row does nothing, and `Up` or `Down` selects the first row (checked in code: `selected_index`, `step_working`, `toggle_selected`). `toggle_selected` in `crates/app/src/working.rs` keeps its guard.
 - [x] 8.4 Done in `wsl-error-message`: a WSL failure names the distro in the error (`crates/gitcore/src/exec.rs`); tests added.
 - [ ] 8.5 Reload the graph when a branch changes outside the app (design D4 says to kill the log process on a ref change).
@@ -46,7 +46,7 @@ Open work found while building `v1-core` (archived in `openspec/changes/archive/
 - [ ] 8.42 Roadmap of the manual features (decided 2026-12-14 with the user: do all the normal manual operations before the CLI of 8.37). One change per bullet below, in this order; name each change when it starts. Rules for all of them: every new action asks first, in the box of the panel, in plain words; there is no automatic undo (the user uses reset, revert, and checkout); a new action gets a default key only if it is frequent and the key is easy to press, otherwise none (`Row.key` is `None`).
   - [x] 1. `keymap-trim-defaults`: six rare actions lose their default key.
   - [x] 2. Small fixes: 8.27 (done, `remote-result-clears`), 8.3 (closed, not a defect) with 8.12 (done, `folder-picker-error`), 8.4 with 8.14 (done, `wsl-error-message`).
-  - [ ] 3. 8.2 busy states. 8.5 reload after an outside change of a branch.
+  - [ ] 3. 8.2 busy states (done, `busy-states`). 8.5 reload after an outside change of a branch.
   - [ ] 4. 8.24 choose the remote of the first push (0 remotes: say so; 1: use it; 2 or more: a list, `origin` first). 8.23 cancel a remote command (the running button becomes `Cancel`).
   - [ ] 5. The conflict screen: the state (merge, rebase, cherry-pick, revert), the conflicted files, `Abort` and `Continue`; the user edits the files in an editor and stages them. Folds in 8.10.
   - [ ] 6. Merge: `Merge into current branch` in the branch menu, check box "Always create a merge commit".

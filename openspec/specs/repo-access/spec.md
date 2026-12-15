@@ -43,11 +43,15 @@ The system SHALL let the user open a repository from a folder path. The system S
 - **THEN** the system shows which program cannot start, and for `wsl.exe` the distro
 
 ### Requirement: Commands never block the UI
-The system SHALL run git commands off the UI thread. The UI SHALL stay responsive while a command runs.
+The system SHALL run git commands off the UI thread. The UI SHALL stay responsive while a command runs. When a command that the user started takes 100 ms or more, the system SHALL show its name in the result line of the repository view, for example "Committing...", until the command ends. The system SHALL show nothing for a command that ends in less than 100 ms. Fetch, pull, and push are the exception: their text shows at once (spec `remote-sync`).
 
 #### Scenario: Slow command
-- **WHEN** a git command takes more than 100 ms
-- **THEN** the UI keeps handling input and shows a busy state for that panel
+- **WHEN** a git command that the user started takes 100 ms or more
+- **THEN** the UI keeps handling input and the result line shows the name of the command until it ends
+
+#### Scenario: Fast command
+- **WHEN** a git command other than fetch, pull, or push ends in less than 100 ms
+- **THEN** the result line shows no text for it
 
 ### Requirement: Errors of the WSL runner name the distro
 The system SHALL name the WSL distro in the error of a command that fails because of WSL itself. When the distro does not exist, the error SHALL contain the distro name and the reason that `wsl.exe` gives. When the distro has no `git`, the error SHALL say that git is not installed in that distro. When `wsl.exe` cannot start, the error SHALL name the distro. These rules SHALL hold for every git command, except that the history stream names the distro only when `wsl.exe` cannot start. The system SHALL NOT change the error of a git command that git itself rejects.

@@ -7,6 +7,7 @@ use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::ActiveTheme;
 use gpui_component::Disableable;
 use gpui_component::button::Button;
+use std::time::Duration;
 
 const EMPTY_NOTE: &str = "\u{00a0}";
 const NOTE_MAX_HEIGHT: f32 = 120.0;
@@ -18,8 +19,17 @@ pub enum Remote {
     Push,
 }
 
+impl Remote {
+    fn running_text(self) -> &'static str {
+        match self {
+            Self::Fetch => "Fetching...",
+            Self::Pull => "Pulling...",
+            Self::Push => "Pushing...",
+        }
+    }
+}
+
 pub enum SyncNote {
-    Running(Remote),
     Done(Remote),
     Failed(String),
 }
@@ -27,9 +37,6 @@ pub enum SyncNote {
 impl SyncNote {
     fn text(&self) -> String {
         match self {
-            Self::Running(Remote::Fetch) => "Fetching...".to_owned(),
-            Self::Running(Remote::Pull) => "Pulling...".to_owned(),
-            Self::Running(Remote::Push) => "Pushing...".to_owned(),
             Self::Done(Remote::Fetch) => "Fetched".to_owned(),
             Self::Done(Remote::Pull) => "Pulled".to_owned(),
             Self::Done(Remote::Push) => "Pushed".to_owned(),
@@ -72,19 +79,18 @@ impl RepoView {
             };
             result.map_err(|error| error.to_string())
         });
-        graph.start_action(cx.spawn(async move |this, cx| {
+        let started = cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| this.finish_sync(remote, result, cx)).ok();
-        }));
-        graph.sync_note = Some(SyncNote::Running(remote));
-        cx.notify();
+        });
+        self.start_action_after(remote.running_text(), Duration::ZERO, started, cx);
     }
 
     fn finish_sync(&mut self, remote: Remote, result: Result<(), String>, cx: &mut Context<Self>) {
         let Some(graph) = self.graph_mut() else {
             return;
         };
-        graph.working.action_task = None;
+        graph.working.finish_action();
         let succeeded = result.is_ok();
         graph.sync_note = Some(match result {
             Ok(()) => SyncNote::Done(remote),
@@ -127,6 +133,10 @@ pub fn sync_buttons(graph: &GraphState, cx: &mut Context<RepoView>) -> Div {
 
 pub fn sync_note_line(graph: &GraphState, cx: &mut Context<RepoView>) -> impl IntoElement {
     let note = graph.sync_note.as_ref();
+    let shown_text = match note {
+        Some(note) => note.text(),
+        None => graph.working.busy_label().unwrap_or(EMPTY_NOTE).to_owned(),
+    };
     let color = match note {
         Some(SyncNote::Failed(_)) => cx.theme().danger,
         _ => cx.theme().muted_foreground,
@@ -138,7 +148,7 @@ pub fn sync_note_line(graph: &GraphState, cx: &mut Context<RepoView>) -> impl In
         .overflow_y_scroll()
         .text_xs()
         .text_color(color)
-        .child(note.map_or_else(|| EMPTY_NOTE.to_owned(), SyncNote::text))
+        .child(shown_text)
 }
 
 #[cfg(test)]
@@ -181,6 +191,7 @@ mod tests {
         assert!(!reloads_history(Remote::Push, false));
         assert!(reloads_history(Remote::Push, true));
     }
+
 
     #[test]
     fn no_upstream_or_no_status_shows_no_number() {
