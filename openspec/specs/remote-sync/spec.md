@@ -76,7 +76,7 @@ The system SHALL show the result line of a remote command ("Fetching...", "Fetch
 - **THEN** the line shows the whole message in the error color, grows up to 120 px, and scrolls above that
 
 ### Requirement: The result line goes away with the next action
-The system SHALL clear the result line of a remote command when the user starts another action that runs in the background: stage, unstage, discard, commit, checkout, create, rename or delete a branch. A new remote command SHALL replace the line with its own text.
+The system SHALL clear the result line of a remote command when the user starts another action that runs in the background, for example stage, unstage, discard, commit, checkout, or a branch command. A new remote command SHALL replace the line with its own text.
 
 #### Scenario: Stage after a fetch
 - **WHEN** the line shows "Fetched" and the user stages a file

@@ -28,7 +28,7 @@ Open work found while building `v1-core` (archived in `openspec/changes/archive/
 - [ ] 8.24 Choose the remote for the first push of a branch. Today it is `origin`, and a repository without `origin` shows the error of Git.
 - [ ] 8.25 Pull with merge or rebase, and show a conflict state. Today `Pull` is `--ff-only`, and a diverged branch needs a terminal.
 - [x] 8.26 Done in `remote-result-no-shift`: the result line is below the main area and always reserves one line, so a short result moves nothing. A multi-line error grows the line.
-- [x] 8.27 The result line of a remote command stays until the next remote command. Clear it when the user starts another action (stage, commit, checkout).
+- [x] 8.27 Done in `remote-result-clears`: the result line of a remote command goes away when the user starts another background action (stage, commit, checkout, branch commands).
 - [x] 8.28 Done in force-delete-branch: after `git branch -d` fails, the confirmation asks "Force delete <name>?" and runs `git branch -D`.
 - [x] 8.29 Done in create-branch-from: right-click a commit row or a branch row and choose `Create branch here`; the next `Create` starts there.
 - [x] 8.30 Rename a branch (`branch-rename`). Also done in another change: delete a remote branch (`remote-branch-delete`): the delete confirmation has the box "Also delete the remote branch", and a selected remote branch can be deleted with `Delete`.

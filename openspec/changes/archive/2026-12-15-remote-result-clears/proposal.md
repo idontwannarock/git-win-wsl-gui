@@ -4,7 +4,7 @@ The result line of a remote command ("Fetched", "Pushed", or a Git error) stays 
 
 ## What Changes
 
-- The result line goes away when the user starts any other action that runs in the background: stage, unstage, discard, commit, checkout, create, rename or delete a branch.
+- The result line goes away when the user starts any other action that runs in the background, for example stage, unstage, discard, commit, checkout, or a branch command.
 - A new remote command still replaces the line with its own "Fetching...".
 
 ## Capabilities
@@ -15,5 +15,5 @@ The result line of a remote command ("Fetched", "Pushed", or a Git error) stays 
 ## Impact
 
 - `crates/app/src/graph.rs`: `GraphState::start_action` clears the line and keeps the task.
-- `crates/app/src/working.rs`, `branches.rs`, `sync.rs`: the seven places that start a background action call it.
+- `crates/app/src/working.rs`, `branches.rs`, `sync.rs`: the eight places that start a background action call it (seven plus `sync`).
 - `openspec/follow-ups.md`: 8.27 done.
