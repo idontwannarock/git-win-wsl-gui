@@ -29,6 +29,18 @@ use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::label::Label;
 use gpui_component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use std::ops::Range;
+use std::time::{Duration, Instant};
+
+pub const BUSY_DELAY: Duration = Duration::from_millis(100);
+
+struct RunningAction {
+    label: &'static str,
+    since: Instant,
+}
+
+fn label_when_due(label: &'static str, elapsed: Duration) -> Option<&'static str> {
+    (elapsed >= BUSY_DELAY).then_some(label)
+}
 
 const LIST_WIDTH: f32 = 320.0;
 const COMMIT_ERROR_MAX_HEIGHT: f32 = 120.0;
@@ -236,6 +248,7 @@ pub struct Working {
     status_task: Option<Task<()>>,
     patch_task: Option<Task<()>>,
     pub action_task: Option<Task<()>>,
+    running: Option<RunningAction>,
 }
 
 impl Working {
@@ -259,7 +272,23 @@ impl Working {
             status_task: None,
             patch_task: None,
             action_task: None,
+            running: None,
         }
+    }
+
+    pub fn start_action(&mut self, label: &'static str, task: Task<()>) {
+        self.running = Some(RunningAction { label, since: Instant::now() });
+        self.action_task = Some(task);
+    }
+
+    pub fn finish_action(&mut self) {
+        self.running = None;
+        self.action_task = None;
+    }
+
+    pub fn busy_label(&self) -> Option<&'static str> {
+        let running = self.running.as_ref()?;
+        label_when_due(running.label, running.since.elapsed())
     }
 
     pub fn change_count(&self) -> usize {
@@ -448,19 +477,19 @@ impl RepoView {
             };
             result.map_err(|error| error.to_string())
         });
-        graph.start_action(cx.spawn_in(window, async move |this, cx| {
+        let started = cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| this.finish_commit(result, window, cx))
                 .ok();
-        }));
-        cx.notify();
+        });
+        self.start_action(if amending { "Amending..." } else { "Committing..." }, started, cx);
     }
 
     fn finish_commit(&mut self, result: Result<(), String>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(graph) = self.graph_mut() else {
             return;
         };
-        graph.working.action_task = None;
+        graph.working.finish_action();
         match result {
             Ok(()) => {
                 graph.working.amending = false;
@@ -557,19 +586,19 @@ impl RepoView {
             Some(DiscardTarget::File(path)) => {
                 let file = files.iter().find(|file| file.path == path).cloned();
                 if let Some(file) = file {
-                    self.run_index_action(move |location| discard(location, &file), cx);
+                    self.run_index_action("Discarding...", move |location| discard(location, &file), cx);
                 }
             }
             Some(DiscardTarget::Patch { patch, .. }) => {
-                self.run_index_action(move |location| discard_patch(location, &patch), cx);
+                self.run_index_action("Discarding...", move |location| discard_patch(location, &patch), cx);
             }
             Some(DiscardTarget::All) => {
                 let files = files.to_vec();
-                self.run_index_action(move |location| discard_all(location, &files), cx);
+                self.run_index_action("Discarding...", move |location| discard_all(location, &files), cx);
             }
             Some(DiscardTarget::Untracked) => {
                 let files = files.to_vec();
-                self.run_index_action(move |location| remove_untracked(location, &files), cx);
+                self.run_index_action("Removing untracked files...", move |location| remove_untracked(location, &files), cx);
             }
             None => {}
         }
@@ -798,7 +827,12 @@ impl RepoView {
         working.select(next.map(|path| (side, path)));
         working.patch = None;
         working.patch_task = None;
+        let label = match side {
+            Side::Staged => "Unstaging...",
+            Side::Unstaged => "Staging...",
+        };
         self.run_index_action(
+            label,
             move |location| {
                 let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
                 match side {
@@ -811,11 +845,12 @@ impl RepoView {
     }
 
     pub fn stage_everything(&mut self, cx: &mut Context<Self>) {
-        self.run_index_action(stage_all, cx);
+        self.run_index_action("Staging...", stage_all, cx);
     }
 
     fn run_index_action(
         &mut self,
+        label: &'static str,
         action: impl FnOnce(&RepoLocation) -> Result<(), CommandError> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -829,10 +864,23 @@ impl RepoView {
         let task = cx.background_executor().spawn(async move {
             action(&location).map_err(|error| error.to_string())
         });
-        graph.start_action(cx.spawn(async move |this, cx| {
+        let started = cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| this.finish_action(result, cx)).ok();
-        }));
+        });
+        self.start_action(label, started, cx);
+    }
+
+    pub fn start_action(&mut self, label: &'static str, task: Task<()>, cx: &mut Context<Self>) {
+        let Some(graph) = self.graph_mut() else {
+            return;
+        };
+        graph.start_action(label, task);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(BUSY_DELAY).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -840,7 +888,7 @@ impl RepoView {
         let Some(graph) = self.graph_mut() else {
             return;
         };
-        graph.working.action_task = None;
+        graph.working.finish_action();
         graph.working.action_error = result.err();
         self.refresh_working(cx);
         cx.notify();
@@ -1204,6 +1252,18 @@ mod tests {
     use super::*;
     use gitcore::diff::WorktreeDiff;
     use gitcore::status::ConflictKind;
+
+    #[test]
+    fn a_fast_action_shows_no_busy_text() {
+        assert_eq!(label_when_due("Staging...", Duration::ZERO), None);
+        assert_eq!(label_when_due("Staging...", BUSY_DELAY - Duration::from_millis(1)), None);
+    }
+
+    #[test]
+    fn an_action_that_takes_longer_than_the_delay_shows_its_text() {
+        assert_eq!(label_when_due("Committing...", BUSY_DELAY), Some("Committing..."));
+        assert_eq!(label_when_due("Committing...", Duration::from_secs(3)), Some("Committing..."));
+    }
 
     fn file(path: &str, state: FileState, diff: WorktreeDiff) -> WorkingFile {
         WorkingFile { path: path.to_owned(), renamed_from: None, state, diff }

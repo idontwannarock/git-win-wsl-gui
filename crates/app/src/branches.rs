@@ -334,11 +334,11 @@ impl RepoView {
             };
             result.map_err(|error| error.to_string())
         });
-        graph.start_action(cx.spawn(async move |this, cx| {
+        let started = cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| this.finish_branch_command(result, cx)).ok();
-        }));
-        cx.notify();
+        });
+        self.start_action("Checking out...", started, cx);
     }
 
     fn open_input(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -420,11 +420,11 @@ impl RepoView {
         let task = cx.background_executor().spawn(async move {
             create(&location, &name, start.as_ref()).map_err(|error| error.to_string())
         });
-        graph.start_action(cx.spawn(async move |this, cx| {
+        let started = cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| this.finish_create(used.as_ref(), result, cx)).ok();
-        }));
-        cx.notify();
+        });
+        self.start_action("Creating branch...", started, cx);
     }
 
     fn finish_create(&mut self, used: Option<&Start>, result: Result<(), String>, cx: &mut Context<Self>) {
@@ -479,11 +479,11 @@ impl RepoView {
         let task = cx.background_executor().spawn(async move {
             rename(&location, &from, &to).map_err(|error| error.to_string())
         });
-        graph.start_action(cx.spawn(async move |this, cx| {
+        let started = cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| this.finish_rename(&renamed, result, cx)).ok();
-        }));
-        cx.notify();
+        });
+        self.start_action("Renaming branch...", started, cx);
     }
 
     fn finish_rename(&mut self, from: &str, result: Result<(), String>, cx: &mut Context<Self>) {
@@ -552,11 +552,11 @@ impl RepoView {
         let task = cx.background_executor().spawn(async move {
             delete(&location, &deleted, mode).map_err(|error| error.to_string())
         });
-        graph.start_action(cx.spawn(async move |this, cx| {
+        let started = cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| this.finish_delete(&name, mode, also_remote, result, cx)).ok();
-        }));
-        cx.notify();
+        });
+        self.start_action("Deleting branch...", started, cx);
     }
 
     fn finish_delete(
@@ -585,11 +585,11 @@ impl RepoView {
         let task = cx.background_executor().spawn(async move {
             delete_remote_branch(&location, &remote_branch).map_err(|error| error.to_string())
         });
-        graph.start_action(cx.spawn(async move |this, cx| {
+        let started = cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| this.finish_remote_delete(result, cx)).ok();
-        }));
-        cx.notify();
+        });
+        self.start_action("Deleting remote branch...", started, cx);
     }
 
     fn finish_remote_delete(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
@@ -605,7 +605,7 @@ impl RepoView {
         let Some(graph) = self.graph_mut() else {
             return;
         };
-        graph.working.action_task = None;
+        graph.working.finish_action();
         match result {
             Ok(()) => self.reload_history(cx),
             Err(text) => graph.branches.error = Some(text),
