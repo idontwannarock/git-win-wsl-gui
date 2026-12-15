@@ -7,6 +7,7 @@ use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::ActiveTheme;
 use gpui_component::Disableable;
 use gpui_component::button::Button;
+use std::time::Duration;
 
 const EMPTY_NOTE: &str = "\u{00a0}";
 const NOTE_MAX_HEIGHT: f32 = 120.0;
@@ -29,7 +30,6 @@ impl Remote {
 }
 
 pub enum SyncNote {
-    Running(Remote),
     Done(Remote),
     Failed(String),
 }
@@ -37,7 +37,6 @@ pub enum SyncNote {
 impl SyncNote {
     fn text(&self) -> String {
         match self {
-            Self::Running(remote) => remote.running_text().to_owned(),
             Self::Done(Remote::Fetch) => "Fetched".to_owned(),
             Self::Done(Remote::Pull) => "Pulled".to_owned(),
             Self::Done(Remote::Push) => "Pushed".to_owned(),
@@ -84,10 +83,7 @@ impl RepoView {
             let result = task.await;
             this.update(cx, |this, cx| this.finish_sync(remote, result, cx)).ok();
         });
-        self.start_action(remote.running_text(), started, cx);
-        if let Some(graph) = self.graph_mut() {
-            graph.sync_note = Some(SyncNote::Running(remote));
-        }
+        self.start_action_after(remote.running_text(), Duration::ZERO, started, cx);
     }
 
     fn finish_sync(&mut self, remote: Remote, result: Result<(), String>, cx: &mut Context<Self>) {
@@ -196,12 +192,6 @@ mod tests {
         assert!(reloads_history(Remote::Push, true));
     }
 
-    #[test]
-    fn a_running_remote_command_names_itself() {
-        assert_eq!(SyncNote::Running(Remote::Fetch).text(), "Fetching...");
-        assert_eq!(SyncNote::Running(Remote::Pull).text(), "Pulling...");
-        assert_eq!(SyncNote::Running(Remote::Push).text(), "Pushing...");
-    }
 
     #[test]
     fn no_upstream_or_no_status_shows_no_number() {

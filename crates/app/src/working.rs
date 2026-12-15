@@ -33,13 +33,17 @@ use std::time::{Duration, Instant};
 
 pub const BUSY_DELAY: Duration = Duration::from_millis(100);
 
+const REDRAW_MARGIN: Duration = Duration::from_millis(10);
+
 struct RunningAction {
     label: &'static str,
     since: Instant,
+    delay: Duration,
+    _task: Task<()>,
 }
 
-fn label_when_due(label: &'static str, elapsed: Duration) -> Option<&'static str> {
-    (elapsed >= BUSY_DELAY).then_some(label)
+fn label_when_due(label: &'static str, elapsed: Duration, delay: Duration) -> Option<&'static str> {
+    (elapsed >= delay).then_some(label)
 }
 
 const LIST_WIDTH: f32 = 320.0;
@@ -247,7 +251,6 @@ pub struct Working {
     message_subscription: Option<Subscription>,
     status_task: Option<Task<()>>,
     patch_task: Option<Task<()>>,
-    pub action_task: Option<Task<()>>,
     running: Option<RunningAction>,
 }
 
@@ -271,24 +274,21 @@ impl Working {
             message_subscription: None,
             status_task: None,
             patch_task: None,
-            action_task: None,
             running: None,
         }
     }
 
-    pub fn start_action(&mut self, label: &'static str, task: Task<()>) {
-        self.running = Some(RunningAction { label, since: Instant::now() });
-        self.action_task = Some(task);
+    pub fn start_action(&mut self, label: &'static str, delay: Duration, task: Task<()>) {
+        self.running = Some(RunningAction { label, since: Instant::now(), delay, _task: task });
     }
 
     pub fn finish_action(&mut self) {
         self.running = None;
-        self.action_task = None;
     }
 
     pub fn busy_label(&self) -> Option<&'static str> {
         let running = self.running.as_ref()?;
-        label_when_due(running.label, running.since.elapsed())
+        label_when_due(running.label, running.since.elapsed(), running.delay)
     }
 
     pub fn change_count(&self) -> usize {
@@ -298,7 +298,7 @@ impl Working {
     }
 
     pub fn busy(&self) -> bool {
-        self.action_task.is_some()
+        self.running.is_some()
     }
 
     fn can_commit(&self, message: &str) -> bool {
@@ -730,7 +730,7 @@ impl RepoView {
         let Some(graph) = self.graph() else {
             return;
         };
-        let busy = graph.working.status_task.is_some() || graph.working.action_task.is_some();
+        let busy = graph.working.status_task.is_some() || graph.working.busy();
         if !busy {
             self.refresh_working(cx);
         }
@@ -857,7 +857,7 @@ impl RepoView {
         let Some(graph) = self.graph_mut() else {
             return;
         };
-        if graph.working.action_task.is_some() {
+        if graph.working.busy() {
             return;
         }
         let location = graph.location.clone();
@@ -872,12 +872,17 @@ impl RepoView {
     }
 
     pub fn start_action(&mut self, label: &'static str, task: Task<()>, cx: &mut Context<Self>) {
+        self.start_action_after(label, BUSY_DELAY, task, cx);
+    }
+
+    pub fn start_action_after(&mut self, label: &'static str, delay: Duration, task: Task<()>, cx: &mut Context<Self>) {
         let Some(graph) = self.graph_mut() else {
             return;
         };
-        graph.start_action(label, task);
+        graph.sync_note = None;
+        graph.working.start_action(label, delay, task);
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(BUSY_DELAY).await;
+            cx.background_executor().timer(delay + REDRAW_MARGIN).await;
             this.update(cx, |_, cx| cx.notify()).ok();
         })
         .detach();
@@ -1255,14 +1260,19 @@ mod tests {
 
     #[test]
     fn a_fast_action_shows_no_busy_text() {
-        assert_eq!(label_when_due("Staging...", Duration::ZERO), None);
-        assert_eq!(label_when_due("Staging...", BUSY_DELAY - Duration::from_millis(1)), None);
+        assert_eq!(label_when_due("Staging...", Duration::ZERO, BUSY_DELAY), None);
+        assert_eq!(label_when_due("Staging...", BUSY_DELAY - Duration::from_millis(1), BUSY_DELAY), None);
     }
 
     #[test]
     fn an_action_that_takes_longer_than_the_delay_shows_its_text() {
-        assert_eq!(label_when_due("Committing...", BUSY_DELAY), Some("Committing..."));
-        assert_eq!(label_when_due("Committing...", Duration::from_secs(3)), Some("Committing..."));
+        assert_eq!(label_when_due("Committing...", BUSY_DELAY, BUSY_DELAY), Some("Committing..."));
+        assert_eq!(label_when_due("Committing...", Duration::from_secs(3), BUSY_DELAY), Some("Committing..."));
+    }
+
+    #[test]
+    fn a_zero_delay_shows_the_text_at_once() {
+        assert_eq!(label_when_due("Fetching...", Duration::ZERO, Duration::ZERO), Some("Fetching..."));
     }
 
     fn file(path: &str, state: FileState, diff: WorktreeDiff) -> WorkingFile {

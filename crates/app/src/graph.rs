@@ -48,10 +48,6 @@ pub struct GraphState {
 }
 
 impl GraphState {
-    pub fn start_action(&mut self, label: &'static str, task: Task<()>) {
-        self.sync_note = None;
-        self.working.start_action(label, task);
-    }
 
     pub fn replace_history(&mut self, opened: OpenedRepo) {
         self.location = opened.location;

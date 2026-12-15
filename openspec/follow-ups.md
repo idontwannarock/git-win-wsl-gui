@@ -3,7 +3,7 @@
 Open work found while building `v1-core` (archived in `openspec/changes/archive/2026-11-24-v1-core/`). Item 8.7 covers the skipped tasks 3.4 and 7.2.
 
 - [x] 8.1 Done: the graph column keeps a fixed width of 8 lanes. A row with more than 8 lanes draws the first 6 and shows `+N` for the rest (`lane_fit` in `crates/app/src/graph.rs`). The column does not grow, because the default window is already taller than a 1080-pixel screen (see 8.22). A reader still cannot follow a hidden lane; a hover or a scroll for the graph column is open work.
-- [x] 8.2 Done in `busy-states`: a command that the user started and that takes 100 ms or more shows its name in the result line ("Committing...", "Staging...", "Checking out..."). The loading texts of the history, the file list, and the diff already existed.
+- [x] 8.2 Done in `busy-states`: a command that the user started and that takes 100 ms or more shows its name in the result line ("Committing...", "Staging...", "Checking out..."). The item shrank to commands: the loading texts of the history, the file list, and the diff already existed.
 - [x] 8.3 Closed, not a defect (2026-12-15): the app has one selection and no separate focused row. `Space` in a list that holds no selected row does nothing, and `Up` or `Down` selects the first row (checked in code: `selected_index`, `step_working`, `toggle_selected`). `toggle_selected` in `crates/app/src/working.rs` keeps its guard.
 - [x] 8.4 Done in `wsl-error-message`: a WSL failure names the distro in the error (`crates/gitcore/src/exec.rs`); tests added.
 - [ ] 8.5 Reload the graph when a branch changes outside the app (design D4 says to kill the log process on a ref change).
