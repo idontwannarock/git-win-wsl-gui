@@ -43,6 +43,7 @@ pub struct GraphState {
     pub error: Option<String>,
     pub sync_note: Option<SyncNote>,
     pub reading: Option<Task<()>>,
+    pub refs_task: Option<Task<()>>,
     pub stream: Option<LogStream>,
     layout: LaneLayout,
 }
@@ -77,6 +78,7 @@ impl GraphState {
             error: None,
             sync_note: None,
             reading: None,
+            refs_task: None,
             stream: Some(opened.stream),
             layout: LaneLayout::new(),
         }

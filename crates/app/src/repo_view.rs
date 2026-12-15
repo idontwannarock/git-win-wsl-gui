@@ -10,7 +10,8 @@ use chrono::{DateTime, Local};
 use gitcore::branch::StartPoint;
 use gitcore::changes::{ChangesError, FileChange, commit_changes};
 use gitcore::diff::commit_file_patch;
-use gitcore::refs::RefLabel;
+use gitcore::log::Oid;
+use gitcore::refs::{RefLabel, by_commit, list_refs};
 use gitcore::repo::open_repository;
 use gitcore::runner::{RepoLocation, Runner};
 use gpui::{
@@ -25,6 +26,7 @@ use gpui_component::button::Button;
 use gpui_component::diff::{DiffFile, DiffState};
 use gpui_component::label::Label;
 use gpui_component::menu::ContextMenuExt;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Instant;
 
@@ -75,7 +77,7 @@ impl RepoView {
     pub fn activate(&mut self, cx: &mut Context<Self>) {
         match &self.screen {
             Screen::Pending(path) => self.open(path.clone(), cx),
-            _ => self.refresh_working(cx),
+            _ => self.refresh_all(cx),
         }
     }
 
@@ -128,19 +130,52 @@ impl RepoView {
         .detach();
     }
 
+    pub fn check_refs(&mut self, cx: &mut Context<Self>) {
+        let Some(graph) = self.graph_mut() else {
+            return;
+        };
+        if graph.working.busy() || graph.refs_task.is_some() {
+            return;
+        }
+        let location = graph.location.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { list_refs(&location).map(by_commit).ok() });
+        graph.refs_task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| this.finish_refs_check(result, cx)).ok();
+        }));
+    }
+
+    fn finish_refs_check(&mut self, fresh: Option<HashMap<Oid, Vec<RefLabel>>>, cx: &mut Context<Self>) {
+        let Some(graph) = self.graph_mut() else {
+            return;
+        };
+        graph.refs_task = None;
+        if refs_changed(fresh.as_ref(), &graph.refs) {
+            self.reload_history(cx);
+        }
+    }
+
+    pub fn refresh_all(&mut self, cx: &mut Context<Self>) {
+        self.refresh_working(cx);
+        self.check_refs(cx);
+    }
+
     pub fn reload_history(&mut self, cx: &mut Context<Self>) {
-        let Some(graph) = self.graph() else {
+        let Some(graph) = self.graph_mut() else {
             return;
         };
         let source = graph.source.clone();
         let task = cx
             .background_executor()
             .spawn(async move { open_repository(&source, BATCH_SIZE) });
-        cx.spawn(async move |this, cx| {
+        graph.refs_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
                 let scroll = this.scroll.clone();
                 if let Some(graph) = this.graph_mut() {
+                    graph.refs_task = None;
                     match result {
                         Ok(opened) => graph.replace_history(opened),
                         Err(error) => graph.error = Some(error.to_string()),
@@ -151,8 +186,7 @@ impl RepoView {
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        }));
     }
 
     fn load_more(&mut self, cx: &mut Context<Self>) {
@@ -553,4 +587,45 @@ pub fn format_time(unix_seconds: i64) -> String {
     DateTime::from_timestamp(unix_seconds, 0)
         .map(|utc| utc.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string())
         .unwrap_or_default()
+}
+
+fn refs_changed(fresh: Option<&HashMap<Oid, Vec<RefLabel>>>, shown: &HashMap<Oid, Vec<RefLabel>>) -> bool {
+    fresh.is_some_and(|fresh| fresh != shown)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gitcore::refs::RefKind;
+
+    fn grouped(names: &[&str]) -> HashMap<Oid, Vec<RefLabel>> {
+        let target = Oid::parse(&"a".repeat(40)).unwrap();
+        let labels = names
+            .iter()
+            .map(|name| RefLabel {
+                name: (*name).to_owned(),
+                kind: RefKind::Branch,
+                target: target.clone(),
+                is_head: false,
+                upstream: None,
+            })
+            .collect();
+        by_commit(labels)
+    }
+
+    #[test]
+    fn equal_refs_do_not_reload() {
+        assert!(!refs_changed(Some(&grouped(&["main", "topic"])), &grouped(&["main", "topic"])));
+    }
+
+    #[test]
+    fn a_different_set_of_refs_reloads() {
+        assert!(refs_changed(Some(&grouped(&["main", "topic", "outside"])), &grouped(&["main", "topic"])));
+        assert!(refs_changed(Some(&grouped(&["main"])), &grouped(&["main", "topic"])));
+    }
+
+    #[test]
+    fn a_failed_listing_does_not_reload() {
+        assert!(!refs_changed(None, &grouped(&["main"])));
+    }
 }

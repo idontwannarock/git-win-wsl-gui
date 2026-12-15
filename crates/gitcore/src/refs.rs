@@ -303,6 +303,45 @@ mod tests {
     }
 
     #[test]
+    fn the_grouped_refs_stay_equal_until_something_outside_changes_a_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let location = RepoLocation::parse(dir.path().to_str().unwrap()).unwrap();
+        let identity = ["-c", "user.name=Tester", "-c", "user.email=t@example.com"];
+        let run = |args: &[&str]| {
+            let mut full = identity.to_vec();
+            full.extend_from_slice(args);
+            let output = location.run(&full).unwrap();
+            assert!(output.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        };
+        let grouped = || by_commit(list_refs(&location).unwrap());
+        run(&["init", "-q", "-b", "main"]);
+        run(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        run(&["branch", "topic"]);
+        let before = grouped();
+
+        assert_eq!(grouped(), before);
+
+        run(&["branch", "extra"]);
+        let with_extra = grouped();
+        assert_ne!(with_extra, before);
+
+        run(&["branch", "-D", "extra"]);
+        assert_eq!(grouped(), before);
+
+        run(&["switch", "-q", "topic"]);
+        assert_ne!(grouped(), before);
+        run(&["switch", "-q", "main"]);
+
+        run(&["tag", "outside-tag"]);
+        assert_ne!(grouped(), before);
+        run(&["tag", "-d", "outside-tag"]);
+        assert_eq!(grouped(), before);
+
+        run(&["commit", "-q", "--allow-empty", "-m", "two"]);
+        assert_ne!(grouped(), before);
+    }
+
+    #[test]
     fn lists_the_upstream_of_a_real_branch() {
         let dir = tempfile::tempdir().unwrap();
         let location = RepoLocation::parse(dir.path().to_str().unwrap()).unwrap();
