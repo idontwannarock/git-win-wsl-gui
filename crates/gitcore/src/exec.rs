@@ -113,11 +113,27 @@ impl RepoLocation {
     }
 
     pub fn run(&self, args: &[&str]) -> Result<GitOutput, RunError> {
-        run_command(self.command(args))
+        self.name_distro(run_command(self.command(args)))
     }
 
     pub fn run_with_input(&self, args: &[&str], input: &[u8]) -> Result<GitOutput, RunError> {
-        execute(self.command(args), Some(input))
+        self.name_distro(execute(self.command(args), Some(input)))
+    }
+
+    fn name_distro(&self, result: Result<GitOutput, RunError>) -> Result<GitOutput, RunError> {
+        let Runner::Wsl { distro } = &self.runner else {
+            return result;
+        };
+        match result {
+            Ok(output) => Ok(match wsl_failure(distro, &output) {
+                Some(message) => GitOutput { code: output.code, stdout: Vec::new(), stderr: message.into_bytes() },
+                None => output,
+            }),
+            Err(RunError::Spawn { program, source }) => Err(RunError::Spawn {
+                program: format!("{program} (for the WSL distro \"{distro}\")"),
+                source,
+            }),
+        }
     }
 
     pub fn run_checked(&self, args: &[&str]) -> Result<Vec<u8>, CommandError> {
@@ -130,6 +146,29 @@ impl RepoLocation {
             ))
         }
     }
+}
+
+const WSL_ERROR_MARKER: &str = "Wsl/";
+const WSL_GIT_MISSING_MARKER: &str = "execvpe(git) failed";
+
+fn wsl_failure(distro: &str, output: &GitOutput) -> Option<String> {
+    if output.success() {
+        return None;
+    }
+    if String::from_utf8_lossy(&output.stderr).contains(WSL_GIT_MISSING_MARKER) {
+        return Some(format!("git is not installed in the WSL distro \"{distro}\""));
+    }
+    if !output.stderr.is_empty() || !output.stdout.len().is_multiple_of(2) {
+        return None;
+    }
+    let (pairs, _) = output.stdout.as_chunks::<2>();
+    let units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
+    let text = String::from_utf16_lossy(&units);
+    if !text.contains(WSL_ERROR_MARKER) {
+        return None;
+    }
+    let reason = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    Some(format!("the WSL distro \"{distro}\" cannot run git: {reason}"))
 }
 
 pub(crate) fn hide_window(command: &mut Command) {
@@ -297,6 +336,90 @@ mod tests {
         let error = run_command(Command::new("gitcore-no-such-program")).unwrap_err();
         let RunError::Spawn { program, .. } = error;
         assert_eq!(program, "gitcore-no-such-program");
+    }
+
+    fn failed(code: i32, stdout: Vec<u8>, stderr: &str) -> GitOutput {
+        GitOutput { code: Some(code), stdout, stderr: stderr.as_bytes().to_vec() }
+    }
+
+    fn utf16(text: &str) -> Vec<u8> {
+        text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+    }
+
+    #[test]
+    fn an_unknown_distro_is_named_with_the_reason_of_wsl() {
+        let stdout = utf16("There is no distribution with the supplied name.\r\nError code: Wsl/Service/WSL_E_DISTRO_NOT_FOUND\r\n");
+
+        assert_eq!(
+            wsl_failure("Nope", &failed(-1, stdout, "")),
+            Some("the WSL distro \"Nope\" cannot run git: There is no distribution with the supplied name.".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_distro_without_git_is_named() {
+        let stderr = "<3>WSL (651190 - Relay) ERROR: CreateProcessCommon:881: execvpe(git) failed: No such file or directory\n";
+
+        assert_eq!(
+            wsl_failure("Ubuntu", &failed(1, Vec::new(), stderr)),
+            Some("git is not installed in the WSL distro \"Ubuntu\"".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_failure_of_git_itself_is_left_alone() {
+        assert_eq!(wsl_failure("Ubuntu", &failed(128, Vec::new(), "fatal: not a git repository")), None);
+        assert_eq!(wsl_failure("Ubuntu", &failed(1, b"diff --git a b\n".to_vec(), "")), None);
+        assert_eq!(wsl_failure("Ubuntu", &failed(1, b"abc".to_vec(), "")), None);
+    }
+
+    #[test]
+    fn a_success_is_left_alone() {
+        let ok = GitOutput { code: Some(0), stdout: utf16("Wsl/"), stderr: Vec::new() };
+
+        assert_eq!(wsl_failure("Ubuntu", &ok), None);
+    }
+
+    #[test]
+    fn a_wsl_location_names_its_distro_when_wsl_exe_cannot_start() {
+        let location = RepoLocation::parse(r"\\wsl$\Ubuntu\home\me").unwrap();
+        let spawn = RunError::Spawn {
+            program: "wsl.exe".to_owned(),
+            source: io::Error::new(io::ErrorKind::NotFound, "not found"),
+        };
+
+        let error = location.name_distro(Err(spawn)).unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "cannot start wsl.exe (for the WSL distro \"Ubuntu\"): not found"
+        );
+    }
+
+    #[test]
+    fn a_windows_location_leaves_a_result_alone() {
+        let location = RepoLocation::parse(r"C:\dev\repo").unwrap();
+        let spawn = RunError::Spawn {
+            program: "git.exe".to_owned(),
+            source: io::Error::new(io::ErrorKind::NotFound, "not found"),
+        };
+
+        let error = location.name_distro(Err(spawn)).unwrap_err();
+
+        assert_eq!(error.to_string(), "cannot start git.exe: not found");
+    }
+
+    #[test]
+    fn opening_an_unknown_distro_names_it_and_the_reason() {
+        if std::process::Command::new("wsl.exe").arg("--status").output().is_err() {
+            return;
+        }
+
+        let error = crate::repo::locate_repository(r"\\wsl$\NoSuchDistroForGitcore\home\me").unwrap_err();
+
+        let text = error.to_string();
+        assert!(text.contains("NoSuchDistroForGitcore"), "{text}");
+        assert!(text.contains("cannot run git:"), "{text}");
     }
 
     #[test]
