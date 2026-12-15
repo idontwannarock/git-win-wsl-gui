@@ -64,7 +64,6 @@ impl RepoView {
             return;
         }
         let location = graph.location.clone();
-        graph.sync_note = Some(SyncNote::Running(remote));
         let task = cx.background_executor().spawn(async move {
             let result = match remote {
                 Remote::Fetch => fetch(&location),
@@ -73,10 +72,11 @@ impl RepoView {
             };
             result.map_err(|error| error.to_string())
         });
-        graph.working.action_task = Some(cx.spawn(async move |this, cx| {
+        graph.start_action(cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| this.finish_sync(remote, result, cx)).ok();
         }));
+        graph.sync_note = Some(SyncNote::Running(remote));
         cx.notify();
     }
 

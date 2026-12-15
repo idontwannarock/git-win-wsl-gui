@@ -334,7 +334,7 @@ impl RepoView {
             };
             result.map_err(|error| error.to_string())
         });
-        graph.working.action_task = Some(cx.spawn(async move |this, cx| {
+        graph.start_action(cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| this.finish_branch_command(result, cx)).ok();
         }));
@@ -420,7 +420,7 @@ impl RepoView {
         let task = cx.background_executor().spawn(async move {
             create(&location, &name, start.as_ref()).map_err(|error| error.to_string())
         });
-        graph.working.action_task = Some(cx.spawn(async move |this, cx| {
+        graph.start_action(cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| this.finish_create(used.as_ref(), result, cx)).ok();
         }));
@@ -479,7 +479,7 @@ impl RepoView {
         let task = cx.background_executor().spawn(async move {
             rename(&location, &from, &to).map_err(|error| error.to_string())
         });
-        graph.working.action_task = Some(cx.spawn(async move |this, cx| {
+        graph.start_action(cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| this.finish_rename(&renamed, result, cx)).ok();
         }));
@@ -552,7 +552,7 @@ impl RepoView {
         let task = cx.background_executor().spawn(async move {
             delete(&location, &deleted, mode).map_err(|error| error.to_string())
         });
-        graph.working.action_task = Some(cx.spawn(async move |this, cx| {
+        graph.start_action(cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| this.finish_delete(&name, mode, also_remote, result, cx)).ok();
         }));
@@ -585,7 +585,7 @@ impl RepoView {
         let task = cx.background_executor().spawn(async move {
             delete_remote_branch(&location, &remote_branch).map_err(|error| error.to_string())
         });
-        graph.working.action_task = Some(cx.spawn(async move |this, cx| {
+        graph.start_action(cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| this.finish_remote_delete(result, cx)).ok();
         }));

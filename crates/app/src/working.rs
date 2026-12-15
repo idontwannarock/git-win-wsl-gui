@@ -431,16 +431,15 @@ impl RepoView {
             return;
         };
         let location = graph.location.clone();
-        let working = &mut graph.working;
-        let Some(state) = &working.message else {
+        let Some(state) = &graph.working.message else {
             return;
         };
         let message = state.read(cx).value().to_string();
-        if !working.can_commit(&message) {
+        if !graph.working.can_commit(&message) {
             return;
         }
-        working.commit_error = None;
-        let amending = working.amending;
+        graph.working.commit_error = None;
+        let amending = graph.working.amending;
         let task = cx.background_executor().spawn(async move {
             let result = if amending {
                 amend(&location, &message)
@@ -449,7 +448,7 @@ impl RepoView {
             };
             result.map_err(|error| error.to_string())
         });
-        working.action_task = Some(cx.spawn_in(window, async move |this, cx| {
+        graph.start_action(cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| this.finish_commit(result, window, cx))
                 .ok();
@@ -830,7 +829,7 @@ impl RepoView {
         let task = cx.background_executor().spawn(async move {
             action(&location).map_err(|error| error.to_string())
         });
-        graph.working.action_task = Some(cx.spawn(async move |this, cx| {
+        graph.start_action(cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| this.finish_action(result, cx)).ok();
         }));
