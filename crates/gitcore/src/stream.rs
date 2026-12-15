@@ -42,6 +42,7 @@ impl LogStream {
         let mut command = location.command(&["log", "--all", "--topo-order", "-z", LOG_FORMAT]);
         hide_window(&mut command);
         let program = command.get_program().to_string_lossy().into_owned();
+        let distro = location.distro().map(str::to_owned);
         let spawned = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -54,7 +55,7 @@ impl LogStream {
             };
             format!("{} -> {outcome}", trace::describe_command(&command))
         });
-        let mut child = spawned.map_err(|source| RunError::Spawn { program, source })?;
+        let mut child = spawned.map_err(|source| RunError::Spawn { program, distro, source })?;
         let stdout = child.stdout.take().expect("stdout is piped");
         let (sender, batches) = sync_channel(BATCHES_IN_FLIGHT);
         thread::spawn(move || read_batches(stdout, batch_size, sender));

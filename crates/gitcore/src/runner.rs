@@ -53,6 +53,13 @@ impl RepoLocation {
         })
     }
 
+    pub fn distro(&self) -> Option<&str> {
+        match &self.runner {
+            Runner::Windows => None,
+            Runner::Wsl { distro } => Some(distro),
+        }
+    }
+
     fn windows(path: &str) -> Self {
         Self {
             runner: Runner::Windows,

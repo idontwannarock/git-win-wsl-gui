@@ -26,13 +26,16 @@ impl GitOutput {
 
 #[derive(Debug)]
 pub enum RunError {
-    Spawn { program: String, source: io::Error },
+    Spawn { program: String, distro: Option<String>, source: io::Error },
 }
 
 impl fmt::Display for RunError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Spawn { program, source } => write!(f, "cannot start {program}: {source}"),
+            Self::Spawn { program, distro: None, source } => write!(f, "cannot start {program}: {source}"),
+            Self::Spawn { program, distro: Some(distro), source } => {
+                write!(f, "cannot start {program} (for the WSL distro \"{distro}\"): {source}")
+            }
         }
     }
 }
@@ -120,7 +123,7 @@ impl RepoLocation {
         self.name_distro(execute(self.command(args), Some(input)))
     }
 
-    fn name_distro(&self, result: Result<GitOutput, RunError>) -> Result<GitOutput, RunError> {
+    pub(crate) fn name_distro(&self, result: Result<GitOutput, RunError>) -> Result<GitOutput, RunError> {
         let Runner::Wsl { distro } = &self.runner else {
             return result;
         };
@@ -129,10 +132,9 @@ impl RepoLocation {
                 Some(message) => GitOutput { code: output.code, stdout: Vec::new(), stderr: message.into_bytes() },
                 None => output,
             }),
-            Err(RunError::Spawn { program, source }) => Err(RunError::Spawn {
-                program: format!("{program} (for the WSL distro \"{distro}\")"),
-                source,
-            }),
+            Err(RunError::Spawn { program, source, .. }) => {
+                Err(RunError::Spawn { program, distro: Some(distro.clone()), source })
+            }
         }
     }
 
@@ -206,7 +208,7 @@ fn execute(mut command: Command, input: Option<&[u8]>) -> Result<GitOutput, RunE
             trace::describe_outcome(&result, started.elapsed())
         )
     });
-    let output = result.map_err(|source| RunError::Spawn { program, source })?;
+    let output = result.map_err(|source| RunError::Spawn { program, distro: None, source })?;
     Ok(GitOutput {
         code: output.status.code(),
         stdout: output.stdout,
@@ -385,6 +387,7 @@ mod tests {
         let location = RepoLocation::parse(r"\\wsl$\Ubuntu\home\me").unwrap();
         let spawn = RunError::Spawn {
             program: "wsl.exe".to_owned(),
+            distro: None,
             source: io::Error::new(io::ErrorKind::NotFound, "not found"),
         };
 
@@ -397,10 +400,35 @@ mod tests {
     }
 
     #[test]
+    fn a_wsl_location_gives_its_callers_the_message_in_stderr() {
+        let location = RepoLocation::parse(r"\\wsl$\Nope\home\me").unwrap();
+        let stdout = utf16("There is no distribution with the supplied name.\r\nError code: Wsl/Service/WSL_E_DISTRO_NOT_FOUND\r\n");
+
+        let output = location.name_distro(Ok(failed(-1, stdout, ""))).unwrap();
+
+        assert_eq!(output.code, Some(-1));
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "the WSL distro \"Nope\" cannot run git: There is no distribution with the supplied name."
+        );
+    }
+
+    #[test]
+    fn a_failure_of_git_in_a_wsl_location_keeps_its_output() {
+        let location = RepoLocation::parse(r"\\wsl$\Ubuntu\home\me").unwrap();
+
+        let output = location.name_distro(Ok(failed(128, Vec::new(), "fatal: not a git repository"))).unwrap();
+
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "fatal: not a git repository");
+    }
+
+    #[test]
     fn a_windows_location_leaves_a_result_alone() {
         let location = RepoLocation::parse(r"C:\dev\repo").unwrap();
         let spawn = RunError::Spawn {
             program: "git.exe".to_owned(),
+            distro: None,
             source: io::Error::new(io::ErrorKind::NotFound, "not found"),
         };
 
@@ -411,7 +439,11 @@ mod tests {
 
     #[test]
     fn opening_an_unknown_distro_names_it_and_the_reason() {
-        if std::process::Command::new("wsl.exe").arg("--status").output().is_err() {
+        let wsl_works = std::process::Command::new("wsl.exe")
+            .arg("--status")
+            .output()
+            .is_ok_and(|output| output.status.success());
+        if !wsl_works {
             return;
         }
 

@@ -11,10 +11,11 @@ When the WSL distro of a repository does not exist, `wsl.exe` writes its error t
 ## Capabilities
 
 ### Modified Capabilities
-- `repo-access`: new requirement "Errors of the WSL runner name the distro".
+- `repo-access`: new requirement "Errors of the WSL runner name the distro"; the scenario "Missing git" of "User can open a repository" is reworded to the programs that cannot start.
 
 ## Impact
 
-- `crates/gitcore/src/exec.rs`: `RepoLocation::run`, `run_with_input` (through `name_distro`), `wsl_failure`, tests.
+- `crates/gitcore/src/exec.rs`: `RunError::Spawn` has a `distro` field; `RepoLocation::run`, `run_with_input` (through `name_distro`), `wsl_failure`, tests.
+- `crates/gitcore/src/remote.rs`: `run_network` goes through `name_distro`. `crates/gitcore/src/stream.rs` and `runner.rs`: the spawn error of the history stream names the distro.
 - `openspec/follow-ups.md`: 8.4 and 8.14 done.
-- Not covered: the streaming `git log` and the network commands (fetch, pull, push) start their own process; they run after the repository has opened.
+- Not covered: after a successful start, the history stream does not rewrite a failure of WSL itself (its stdout is the log). Recorded as follow-up 8.46.

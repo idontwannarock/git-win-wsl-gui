@@ -62,3 +62,4 @@ Open work found while building `v1-core` (archived in `openspec/changes/archive/
 - [ ] 8.43 A built-in conflict editor (take mine, take theirs, keep both). The first version of the conflict screen only lists the conflicted files and offers `Abort` and `Continue`; the user edits the files in an editor.
 - [ ] 8.44 Interactive rebase (reorder, squash, edit the message, drop). The roadmap of 8.42 has only the plain rebase.
 - [ ] 8.45 Git notes (`git notes`, the refs `refs/notes/*`): show and edit them. The graph draws them as plain commits until 8.9 is done, and hides them after.
+- [ ] 8.46 The history stream (`LogStream::start`) shows a raw failure when WSL itself fails after the start (for example the distro stops while the log streams). Open, fetch, pull, push, and the other commands name the distro since `wsl-error-message`.

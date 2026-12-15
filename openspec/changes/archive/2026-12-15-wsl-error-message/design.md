@@ -9,7 +9,9 @@
 - Detection of a WSL error: a non-zero exit, an empty stderr, an even-length stdout whose UTF-16LE text contains `Wsl/` (the error code line is not localized). The first non-empty line of the text is the reason, shown as WSL wrote it (localized).
 - Detection of a missing git: the stderr contains `execvpe(git) failed`.
 - Git's own failures (stderr with `fatal:`, a `git diff` exit 1 with stdout) never match, and tests pin this.
-- The spawn error of `wsl.exe` gets the distro in the program text: `cannot start wsl.exe (for the WSL distro "X"): ...`.
+- `RunError::Spawn` has a `distro: Option<String>` that `Display` shows: `cannot start wsl.exe (for the WSL distro "X"): ...`. `name_distro` sets it; the history stream sets it from `RepoLocation::distro()`.
+- Fetch, pull, and push (`run_network`) go through `name_distro` too, so a distro that vanishes after the open shows the named error.
+- The history stream does not rewrite a WSL failure after the start, because its stdout is the log. The open path shows the error of `locate_repository` first, so this gap shows only when the distro dies while the stream runs (follow-up 8.46).
 - One integration test runs a real unknown distro when `wsl.exe` exists; it returns early otherwise, like the other WSL tests.
 
 ## Risks
