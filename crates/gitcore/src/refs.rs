@@ -332,6 +332,11 @@ mod tests {
         assert_ne!(grouped(), before);
         run(&["switch", "-q", "main"]);
 
+        run(&["tag", "outside-tag"]);
+        assert_ne!(grouped(), before);
+        run(&["tag", "-d", "outside-tag"]);
+        assert_eq!(grouped(), before);
+
         run(&["commit", "-q", "--allow-empty", "-m", "two"]);
         assert_ne!(grouped(), before);
     }

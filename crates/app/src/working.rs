@@ -732,8 +732,7 @@ impl RepoView {
         };
         let busy = graph.working.status_task.is_some() || graph.working.busy();
         if !busy {
-            self.refresh_working(cx);
-            self.check_refs(cx);
+            self.refresh_all(cx);
         }
     }
 
