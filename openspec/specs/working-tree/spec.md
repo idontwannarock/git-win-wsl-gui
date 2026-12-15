@@ -19,7 +19,7 @@ The system SHALL list changed files in two groups: staged and unstaged. Untracke
 - **THEN** the system updates that tab when the user activates it
 
 ### Requirement: Stage and unstage by file
-The system SHALL let the user stage and unstage a whole file, with the key `Space` on the focused file list or with the items `Stage` and `Unstage` in the right-click menu of a file row. The items SHALL be grey while a command runs. The system SHALL NOT offer hunk or line staging in v1.
+The system SHALL let the user stage and unstage a whole file, with the key `Space` on the selected row of the focused file list (a focused list without a selected row ignores `Space`) or with the items `Stage` and `Unstage` in the right-click menu of a file row. The items SHALL be grey while a command runs. The system SHALL NOT offer hunk or line staging in v1.
 
 #### Scenario: Stage a file
 - **WHEN** the user stages an unstaged file

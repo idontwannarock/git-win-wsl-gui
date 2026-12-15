@@ -13,8 +13,10 @@ use gitcore::runner::{RepoKey, RepoLocation};
 use gpui_component::{Sizable, WindowExt};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::label::Label;
+use gpui_component::notification::Notification;
 use gpui_component::tab::{Tab as TabItem, TabBar};
 use gpui_component::tooltip::Tooltip;
+use std::path::PathBuf;
 use std::time::Duration;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -202,14 +204,13 @@ impl Shell {
             prompt: None,
         });
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
+            let Ok(result) = picked.await else {
                 return;
             };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            this.update_in(cx, |this, window, cx| {
-                this.open(path.to_string_lossy().into_owned(), window, cx)
+            this.update_in(cx, |this, window, cx| match folder_choice(result) {
+                FolderChoice::Open(path) => this.open(path, window, cx),
+                FolderChoice::Failed(message) => window.push_notification(Notification::error(message), cx),
+                FolderChoice::Cancelled => {}
             })
             .ok();
         })
@@ -324,4 +325,45 @@ impl Render for Shell {
 
 fn key_of(path: &str) -> Option<RepoKey> {
     RepoLocation::parse(path).ok().map(|location| location.key())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum FolderChoice {
+    Open(String),
+    Cancelled,
+    Failed(String),
+}
+
+fn folder_choice<E: std::fmt::Display>(result: Result<Option<Vec<PathBuf>>, E>) -> FolderChoice {
+    match result {
+        Ok(Some(paths)) => match paths.into_iter().next() {
+            Some(path) => FolderChoice::Open(path.to_string_lossy().into_owned()),
+            None => FolderChoice::Cancelled,
+        },
+        Ok(None) => FolderChoice::Cancelled,
+        Err(error) => FolderChoice::Failed(format!("Cannot choose a folder: {error}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chosen_folder_opens() {
+        let result: Result<_, String> = Ok(Some(vec![PathBuf::from("C:/repo")]));
+        assert_eq!(folder_choice(result), FolderChoice::Open("C:/repo".to_owned()));
+    }
+
+    #[test]
+    fn a_cancel_stays_silent() {
+        assert_eq!(folder_choice(Ok::<_, String>(None)), FolderChoice::Cancelled);
+        assert_eq!(folder_choice(Ok::<_, String>(Some(Vec::new()))), FolderChoice::Cancelled);
+    }
+
+    #[test]
+    fn a_failed_picker_shows_the_reason() {
+        let result: Result<Option<Vec<PathBuf>>, String> = Err("no shell".to_owned());
+        assert_eq!(folder_choice(result), FolderChoice::Failed("Cannot choose a folder: no shell".to_owned()));
+    }
 }
