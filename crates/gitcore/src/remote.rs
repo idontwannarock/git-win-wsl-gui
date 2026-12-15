@@ -18,7 +18,7 @@ fn network_command(location: &RepoLocation, args: &[&str]) -> Command {
 }
 
 fn run_network(location: &RepoLocation, args: &[&str]) -> Result<(), CommandError> {
-    let output = run_command(network_command(location, args))?;
+    let output = location.name_distro(run_command(network_command(location, args)))?;
     if output.success() {
         Ok(())
     } else {
