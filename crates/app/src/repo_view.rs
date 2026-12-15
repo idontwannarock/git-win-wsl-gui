@@ -10,7 +10,8 @@ use chrono::{DateTime, Local};
 use gitcore::branch::StartPoint;
 use gitcore::changes::{ChangesError, FileChange, commit_changes};
 use gitcore::diff::commit_file_patch;
-use gitcore::refs::RefLabel;
+use gitcore::log::Oid;
+use gitcore::refs::{RefLabel, by_commit, list_refs};
 use gitcore::repo::open_repository;
 use gitcore::runner::{RepoLocation, Runner};
 use gpui::{
@@ -25,6 +26,7 @@ use gpui_component::button::Button;
 use gpui_component::diff::{DiffFile, DiffState};
 use gpui_component::label::Label;
 use gpui_component::menu::ContextMenuExt;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Instant;
 
@@ -75,7 +77,10 @@ impl RepoView {
     pub fn activate(&mut self, cx: &mut Context<Self>) {
         match &self.screen {
             Screen::Pending(path) => self.open(path.clone(), cx),
-            _ => self.refresh_working(cx),
+            _ => {
+                self.refresh_working(cx);
+                self.check_refs(cx);
+            }
         }
     }
 
@@ -128,19 +133,47 @@ impl RepoView {
         .detach();
     }
 
+    pub fn check_refs(&mut self, cx: &mut Context<Self>) {
+        let Some(graph) = self.graph_mut() else {
+            return;
+        };
+        if graph.working.busy() || graph.refs_task.is_some() {
+            return;
+        }
+        let location = graph.location.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { list_refs(&location).map(by_commit) });
+        graph.refs_task = Some(cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| this.finish_refs_check(result, cx)).ok();
+        }));
+    }
+
+    fn finish_refs_check<E>(&mut self, result: Result<HashMap<Oid, Vec<RefLabel>>, E>, cx: &mut Context<Self>) {
+        let Some(graph) = self.graph_mut() else {
+            return;
+        };
+        graph.refs_task = None;
+        if result.is_ok_and(|fresh| fresh != graph.refs) {
+            self.reload_history(cx);
+        }
+    }
+
     pub fn reload_history(&mut self, cx: &mut Context<Self>) {
-        let Some(graph) = self.graph() else {
+        let Some(graph) = self.graph_mut() else {
             return;
         };
         let source = graph.source.clone();
         let task = cx
             .background_executor()
             .spawn(async move { open_repository(&source, BATCH_SIZE) });
-        cx.spawn(async move |this, cx| {
+        graph.refs_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
                 let scroll = this.scroll.clone();
                 if let Some(graph) = this.graph_mut() {
+                    graph.refs_task = None;
                     match result {
                         Ok(opened) => graph.replace_history(opened),
                         Err(error) => graph.error = Some(error.to_string()),
@@ -151,8 +184,7 @@ impl RepoView {
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        }));
     }
 
     fn load_more(&mut self, cx: &mut Context<Self>) {
