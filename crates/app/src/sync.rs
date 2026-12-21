@@ -1,8 +1,9 @@
 use crate::graph::GraphState;
 use crate::repo_view::RepoView;
-use gitcore::remote::{fetch, pull, push};
+use gitcore::remote::{PushPlan, fetch, plan_push, pull, push_to, push_upstream};
+use gitcore::exec::CommandError;
 use gitcore::status::Branch;
-use gpui::{Context, Div, IntoElement, ParentElement, Styled, div, px};
+use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, div, px};
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::ActiveTheme;
 use gpui_component::Disableable;
@@ -71,14 +72,44 @@ impl RepoView {
             return;
         }
         let location = graph.location.clone();
-        let task = cx.background_executor().spawn(async move {
-            let result = match remote {
-                Remote::Fetch => fetch(&location),
-                Remote::Pull => pull(&location),
-                Remote::Push => push(&location),
-            };
-            result.map_err(|error| error.to_string())
+        self.run_remote(remote, cx, move || match remote {
+            Remote::Fetch => fetch(&location).map(|()| None),
+            Remote::Pull => pull(&location).map(|()| None),
+            Remote::Push => match plan_push(&location)? {
+                PushPlan::Upstream => push_upstream(&location).map(|()| None),
+                PushPlan::To(name) => push_to(&location, &name).map(|()| None),
+                PushPlan::Choose(names) => Ok(Some(names)),
+            },
         });
+    }
+
+    pub fn push_to_remote(&mut self, name: String, cx: &mut Context<Self>) {
+        let Some(graph) = self.graph_mut() else {
+            return;
+        };
+        if graph.working.busy() {
+            return;
+        }
+        let location = graph.location.clone();
+        self.run_remote(Remote::Push, cx, move || push_to(&location, &name).map(|()| None));
+    }
+
+    pub fn cancel_push_choice(&mut self, cx: &mut Context<Self>) {
+        if let Some(graph) = self.graph_mut() {
+            graph.push_choice = None;
+            cx.notify();
+        }
+    }
+
+    fn run_remote(
+        &mut self,
+        remote: Remote,
+        cx: &mut Context<Self>,
+        command: impl FnOnce() -> Result<Option<Vec<String>>, CommandError> + Send + 'static,
+    ) {
+        let task = cx
+            .background_executor()
+            .spawn(async move { command().map_err(|error| error.to_string()) });
         let started = cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| this.finish_sync(remote, result, cx)).ok();
@@ -86,11 +117,17 @@ impl RepoView {
         self.start_action_after(remote.running_text(), Duration::ZERO, started, cx);
     }
 
-    fn finish_sync(&mut self, remote: Remote, result: Result<(), String>, cx: &mut Context<Self>) {
+    fn finish_sync(&mut self, remote: Remote, result: Result<Option<Vec<String>>, String>, cx: &mut Context<Self>) {
         let Some(graph) = self.graph_mut() else {
             return;
         };
         graph.working.finish_action();
+        if let Ok(Some(names)) = result {
+            graph.push_choice = Some(names);
+            cx.notify();
+            return;
+        }
+        let result = result.map(|_| ());
         let succeeded = result.is_ok();
         graph.sync_note = Some(match result {
             Ok(()) => SyncNote::Done(remote),
@@ -131,7 +168,32 @@ pub fn sync_buttons(graph: &GraphState, cx: &mut Context<RepoView>) -> Div {
         )
 }
 
-pub fn sync_note_line(graph: &GraphState, cx: &mut Context<RepoView>) -> impl IntoElement {
+fn push_choice_line(names: &[String], cx: &mut Context<RepoView>) -> Div {
+    let choices = names.iter().enumerate().map(|(index, name)| {
+        let name = name.clone();
+        Button::new(("push-remote", index))
+            .label(name.clone())
+            .on_click(cx.listener(move |this, _, _, cx| this.push_to_remote(name.clone(), cx)))
+    });
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .text_xs()
+        .child("Push to:")
+        .children(choices)
+        .child(
+            Button::new("push-remote-cancel")
+                .label("Cancel")
+                .on_click(cx.listener(|this, _, _, cx| this.cancel_push_choice(cx))),
+        )
+}
+
+pub fn sync_note_line(graph: &GraphState, cx: &mut Context<RepoView>) -> AnyElement {
+    if let Some(names) = graph.push_choice.as_ref() {
+        return push_choice_line(names, cx).into_any_element();
+    }
     let note = graph.sync_note.as_ref();
     let shown_text = match note {
         Some(note) => note.text(),
@@ -149,6 +211,7 @@ pub fn sync_note_line(graph: &GraphState, cx: &mut Context<RepoView>) -> impl In
         .text_xs()
         .text_color(color)
         .child(shown_text)
+        .into_any_element()
 }
 
 #[cfg(test)]
