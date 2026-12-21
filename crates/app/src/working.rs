@@ -880,6 +880,7 @@ impl RepoView {
             return;
         };
         graph.sync_note = None;
+        graph.push_choice = None;
         graph.working.start_action(label, delay, task);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay + REDRAW_MARGIN).await;

@@ -42,6 +42,7 @@ pub struct GraphState {
     pub branches_nav: ListNav,
     pub error: Option<String>,
     pub sync_note: Option<SyncNote>,
+    pub push_choice: Option<Vec<String>>,
     pub reading: Option<Task<()>>,
     pub refs_task: Option<Task<()>>,
     pub stream: Option<LogStream>,
@@ -60,6 +61,7 @@ impl GraphState {
         self.detail = None;
         self.reading = None;
         self.error = None;
+        self.push_choice = None;
     }
 
     pub fn new(opened: OpenedRepo, source: String, cx: &App) -> Self {
@@ -77,6 +79,7 @@ impl GraphState {
             rows: Vec::new(),
             error: None,
             sync_note: None,
+            push_choice: None,
             reading: None,
             refs_task: None,
             stream: Some(opened.stream),

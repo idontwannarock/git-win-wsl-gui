@@ -41,13 +41,48 @@ pub fn pull(location: &RepoLocation) -> Result<(), CommandError> {
     run_network(location, &["pull", "--ff-only"])
 }
 
-pub fn push(location: &RepoLocation) -> Result<(), CommandError> {
+#[derive(Debug, PartialEq, Eq)]
+pub enum PushPlan {
+    Upstream,
+    To(String),
+    Choose(Vec<String>),
+}
+
+const PREFERRED_REMOTE: &str = "origin";
+
+fn order_remotes(listed: &str) -> Vec<String> {
+    let mut remotes: Vec<String> = listed
+        .lines()
+        .map(str::trim)
+        .filter(|remote| !remote.is_empty())
+        .map(str::to_owned)
+        .collect();
+    remotes.sort_by_key(|remote| (remote != PREFERRED_REMOTE, remote.clone()));
+    remotes
+}
+
+pub fn plan_push(location: &RepoLocation) -> Result<PushPlan, CommandError> {
     let upstream = location.run(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])?;
     if upstream.success() {
-        run_network(location, &["push"])
-    } else {
-        run_network(location, &["push", "--set-upstream", "origin", "HEAD"])
+        return Ok(PushPlan::Upstream);
     }
+    let listed = location.run_checked(&["remote"])?;
+    let mut remotes = order_remotes(&String::from_utf8_lossy(&listed));
+    match remotes.len() {
+        0 => Err(CommandError::Failed(
+            "This repository has no remote. Add one in a terminal with: git remote add <name> <url>".to_owned(),
+        )),
+        1 => Ok(PushPlan::To(remotes.remove(0))),
+        _ => Ok(PushPlan::Choose(remotes)),
+    }
+}
+
+pub fn push_upstream(location: &RepoLocation) -> Result<(), CommandError> {
+    run_network(location, &["push"])
+}
+
+pub fn push_to(location: &RepoLocation, remote: &str) -> Result<(), CommandError> {
+    run_network(location, &["push", "--set-upstream", remote, "HEAD"])
 }
 
 pub fn delete_remote_branch(location: &RepoLocation, remote_branch: &str) -> Result<(), CommandError> {
@@ -185,6 +220,14 @@ mod tests {
         pair.other.git(&["push", "-q"]);
     }
 
+    fn push_planned(location: &RepoLocation) -> Result<(), CommandError> {
+        match plan_push(location)? {
+            PushPlan::Upstream => push_upstream(location),
+            PushPlan::To(remote) => push_to(location, &remote),
+            PushPlan::Choose(remotes) => panic!("the test repository has several remotes: {remotes:?}"),
+        }
+    }
+
     fn failed_with_text(result: Result<(), CommandError>) -> bool {
         matches!(&result, Err(CommandError::Failed(text)) if !text.is_empty())
     }
@@ -245,7 +288,7 @@ mod tests {
         pair.mine.write("b.txt", "two");
         pair.mine.commit("two");
 
-        push(&pair.mine.location).unwrap();
+        push_planned(&pair.mine.location).unwrap();
 
         assert_eq!(remote_rev(&pair, "main"), rev(&pair.mine, "HEAD"));
     }
@@ -257,7 +300,7 @@ mod tests {
         pair.mine.write("b.txt", "two");
         pair.mine.commit("two");
 
-        push(&pair.mine.location).unwrap();
+        push_planned(&pair.mine.location).unwrap();
 
         assert_eq!(remote_rev(&pair, "feature"), rev(&pair.mine, "HEAD"));
         assert_eq!(rev(&pair.mine, "feature@{u}"), rev(&pair.mine, "origin/feature"));
@@ -270,7 +313,7 @@ mod tests {
         pair.mine.write("c.txt", "local");
         pair.mine.commit("local");
 
-        let result = push(&pair.mine.location);
+        let result = push_planned(&pair.mine.location);
 
         assert!(failed_with_text(result));
         assert_eq!(remote_rev(&pair, "main"), rev(&pair.other, "HEAD"));
@@ -298,13 +341,13 @@ mod tests {
         work.run_checked(&["add", "-A"]).unwrap();
         work.run_checked(&["commit", "-q", "-m", "one"]).unwrap();
 
-        push(&work).unwrap();
+        push_planned(&work).unwrap();
         peer.run_checked(&["pull", "-q", "origin", "main"]).unwrap();
         peer.run_checked(&["branch", "--set-upstream-to", "origin/main"]).unwrap();
         write("b.txt", "peer");
         peer.run_checked(&["add", "-A"]).unwrap();
         peer.run_checked(&["commit", "-q", "-m", "two"]).unwrap();
-        push(&peer).unwrap();
+        push_planned(&peer).unwrap();
         fetch(&work).unwrap();
         pull(&work).unwrap();
 
@@ -317,7 +360,64 @@ mod tests {
         let repo = TempRepo::new();
         repo.write("a.txt", "one");
         repo.commit("one");
-        assert!(failed_with_text(push(&repo.location)));
+        assert!(failed_with_text(push_planned(&repo.location)));
+    }
+
+    #[test]
+    fn a_branch_with_an_upstream_pushes_to_it() {
+        let pair = pair();
+        assert_eq!(plan_push(&pair.mine.location).unwrap(), PushPlan::Upstream);
+    }
+
+    #[test]
+    fn a_branch_without_an_upstream_and_one_remote_pushes_to_that_remote() {
+        let pair = pair();
+        pair.mine.git(&["remote", "rename", "origin", "backup"]);
+        pair.mine.git(&["switch", "-q", "-c", "feature"]);
+
+        assert_eq!(plan_push(&pair.mine.location).unwrap(), PushPlan::To("backup".to_owned()));
+    }
+
+    #[test]
+    fn a_branch_without_an_upstream_and_two_remotes_asks_with_origin_first() {
+        let pair = pair();
+        pair.mine.git(&["remote", "add", "alpha", &pair.bare_path]);
+        pair.mine.git(&["switch", "-q", "-c", "feature"]);
+
+        assert_eq!(
+            plan_push(&pair.mine.location).unwrap(),
+            PushPlan::Choose(vec!["origin".to_owned(), "alpha".to_owned()])
+        );
+    }
+
+    #[test]
+    fn the_other_remotes_are_sorted_by_name_after_origin() {
+        assert_eq!(order_remotes("zeta\r\nbeta\n\norigin \n"), vec!["origin", "beta", "zeta"]);
+    }
+
+    #[test]
+    fn a_repository_without_a_remote_says_so() {
+        let repo = TempRepo::new();
+        repo.write("a.txt", "one");
+        repo.commit("one");
+
+        let result = plan_push(&repo.location);
+
+        assert!(matches!(&result, Err(CommandError::Failed(text)) if text.contains("no remote")), "{result:?}");
+    }
+
+    #[test]
+    fn pushing_to_a_chosen_remote_creates_the_branch_and_sets_the_upstream() {
+        let pair = pair();
+        pair.mine.git(&["remote", "add", "alpha", &pair.bare_path]);
+        pair.mine.git(&["switch", "-q", "-c", "feature"]);
+        pair.mine.write("b.txt", "two");
+        pair.mine.commit("two");
+
+        push_to(&pair.mine.location, "alpha").unwrap();
+
+        assert_eq!(remote_rev(&pair, "feature"), rev(&pair.mine, "HEAD"));
+        assert_eq!(rev(&pair.mine, "feature@{u}"), rev(&pair.mine, "alpha/feature"));
     }
 
     fn remote_has_branch(pair: &Pair, name: &str) -> bool {
