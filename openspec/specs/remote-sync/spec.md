@@ -28,7 +28,7 @@ The system SHALL update the current branch from its upstream only when the updat
 - **THEN** the branch and the files stay as they were, and the app shows the message of Git
 
 ### Requirement: Push
-The system SHALL push the current branch to its upstream. When the current branch has no upstream, the system SHALL count the remotes of the repository. With no remote, the system SHALL run no push and SHALL say that the repository has no remote. With one remote, the system SHALL push the branch to it and SHALL set that remote branch as its upstream. With two or more remotes, the system SHALL show the remotes in a list, `origin` first and the others sorted by name, with a `Cancel` button, and SHALL push the branch to the remote that the user picks and set that remote branch as its upstream. Any other action SHALL close the list. When the remote refuses the push, the system SHALL show the message of Git.
+The system SHALL push the current branch to its upstream. When the current branch has no upstream, the system SHALL count the remotes of the repository. With no remote, the system SHALL run no push and SHALL say that the repository has no remote. With one remote, the system SHALL push the branch to it and SHALL set that remote branch as its upstream. With two or more remotes, the system SHALL show the remotes in a list, `origin` first and the others sorted by name, with a `Cancel` button, and SHALL push the branch to the remote that the user picks and set that remote branch as its upstream. Any other action, and a reload of the history, SHALL close the list. When the remote refuses the push, the system SHALL show the message of Git.
 
 #### Scenario: Push to the upstream
 - **WHEN** the current branch is ahead of its upstream and the user presses `Push`
@@ -42,6 +42,14 @@ The system SHALL push the current branch to its upstream. When the current branc
 - **WHEN** the current branch has no upstream, the repository has two remotes, and the user presses `Push`
 - **THEN** the app lists both remotes with `origin` first and runs no push until the user picks one
 - **AND** the picked remote gets the branch, and the branch tracks it
+
+#### Scenario: The remotes are ordered
+- **WHEN** the repository has the remotes `zeta`, `beta`, and `origin` and the user presses `Push` on a branch with no upstream
+- **THEN** the list shows `origin`, `beta`, `zeta` in this order
+
+#### Scenario: Another action closes the list
+- **WHEN** the list of remotes is shown and the user presses `Fetch`, or a branch changes outside the app
+- **THEN** the list closes and no push runs
 
 #### Scenario: The user cancels the choice
 - **WHEN** the list of remotes is shown and the user presses `Cancel`

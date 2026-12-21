@@ -391,6 +391,11 @@ mod tests {
     }
 
     #[test]
+    fn the_other_remotes_are_sorted_by_name_after_origin() {
+        assert_eq!(order_remotes("zeta\r\nbeta\n\norigin \n"), vec!["origin", "beta", "zeta"]);
+    }
+
+    #[test]
     fn a_repository_without_a_remote_says_so() {
         let repo = TempRepo::new();
         repo.write("a.txt", "one");
@@ -414,6 +419,7 @@ mod tests {
         assert_eq!(remote_rev(&pair, "feature"), rev(&pair.mine, "HEAD"));
         assert_eq!(rev(&pair.mine, "feature@{u}"), rev(&pair.mine, "alpha/feature"));
     }
+
     fn remote_has_branch(pair: &Pair, name: &str) -> bool {
         let bare = RepoLocation::parse(&pair.bare_path).unwrap();
         let full = format!("refs/heads/{name}");

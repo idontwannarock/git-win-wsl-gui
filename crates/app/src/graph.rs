@@ -61,6 +61,7 @@ impl GraphState {
         self.detail = None;
         self.reading = None;
         self.error = None;
+        self.push_choice = None;
     }
 
     pub fn new(opened: OpenedRepo, source: String, cx: &App) -> Self {

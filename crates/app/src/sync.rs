@@ -1,7 +1,8 @@
 use crate::graph::GraphState;
 use crate::repo_view::RepoView;
-use gitcore::remote::{PushPlan, fetch, plan_push, pull, push_to, push_upstream};
 use gitcore::exec::CommandError;
+use gitcore::remote::{PushPlan, fetch, plan_push, pull, push_to, push_upstream};
+use gitcore::runner::RepoLocation;
 use gitcore::status::Branch;
 use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, div, px};
 use gpui::{InteractiveElement, StatefulInteractiveElement};
@@ -63,35 +64,50 @@ fn reloads_history(remote: Remote, succeeded: bool) -> bool {
     succeeded || remote != Remote::Push
 }
 
+enum SyncOutcome {
+    Done,
+    ChoosePushRemote(Vec<String>),
+}
+
+enum Settled {
+    Choose(Vec<String>),
+    Note(SyncNote),
+}
+
+fn settle(remote: Remote, result: Result<SyncOutcome, String>) -> Settled {
+    match result {
+        Ok(SyncOutcome::ChoosePushRemote(names)) => Settled::Choose(names),
+        Ok(SyncOutcome::Done) => Settled::Note(SyncNote::Done(remote)),
+        Err(text) => Settled::Note(SyncNote::Failed(text)),
+    }
+}
+
 impl RepoView {
+    fn idle_location(&mut self) -> Option<RepoLocation> {
+        let graph = self.graph_mut()?;
+        (!graph.working.busy()).then(|| graph.location.clone())
+    }
+
     pub fn sync(&mut self, remote: Remote, cx: &mut Context<Self>) {
-        let Some(graph) = self.graph_mut() else {
+        let Some(location) = self.idle_location() else {
             return;
         };
-        if graph.working.busy() {
-            return;
-        }
-        let location = graph.location.clone();
         self.run_remote(remote, cx, move || match remote {
-            Remote::Fetch => fetch(&location).map(|()| None),
-            Remote::Pull => pull(&location).map(|()| None),
+            Remote::Fetch => fetch(&location).map(|()| SyncOutcome::Done),
+            Remote::Pull => pull(&location).map(|()| SyncOutcome::Done),
             Remote::Push => match plan_push(&location)? {
-                PushPlan::Upstream => push_upstream(&location).map(|()| None),
-                PushPlan::To(name) => push_to(&location, &name).map(|()| None),
-                PushPlan::Choose(names) => Ok(Some(names)),
+                PushPlan::Upstream => push_upstream(&location).map(|()| SyncOutcome::Done),
+                PushPlan::To(name) => push_to(&location, &name).map(|()| SyncOutcome::Done),
+                PushPlan::Choose(names) => Ok(SyncOutcome::ChoosePushRemote(names)),
             },
         });
     }
 
     pub fn push_to_remote(&mut self, name: String, cx: &mut Context<Self>) {
-        let Some(graph) = self.graph_mut() else {
+        let Some(location) = self.idle_location() else {
             return;
         };
-        if graph.working.busy() {
-            return;
-        }
-        let location = graph.location.clone();
-        self.run_remote(Remote::Push, cx, move || push_to(&location, &name).map(|()| None));
+        self.run_remote(Remote::Push, cx, move || push_to(&location, &name).map(|()| SyncOutcome::Done));
     }
 
     pub fn cancel_push_choice(&mut self, cx: &mut Context<Self>) {
@@ -105,7 +121,7 @@ impl RepoView {
         &mut self,
         remote: Remote,
         cx: &mut Context<Self>,
-        command: impl FnOnce() -> Result<Option<Vec<String>>, CommandError> + Send + 'static,
+        command: impl FnOnce() -> Result<SyncOutcome, CommandError> + Send + 'static,
     ) {
         let task = cx
             .background_executor()
@@ -117,27 +133,26 @@ impl RepoView {
         self.start_action_after(remote.running_text(), Duration::ZERO, started, cx);
     }
 
-    fn finish_sync(&mut self, remote: Remote, result: Result<Option<Vec<String>>, String>, cx: &mut Context<Self>) {
+    fn finish_sync(&mut self, remote: Remote, result: Result<SyncOutcome, String>, cx: &mut Context<Self>) {
         let Some(graph) = self.graph_mut() else {
             return;
         };
         graph.working.finish_action();
-        if let Ok(Some(names)) = result {
-            graph.push_choice = Some(names);
-            cx.notify();
-            return;
-        }
-        let result = result.map(|_| ());
         let succeeded = result.is_ok();
-        graph.sync_note = Some(match result {
-            Ok(()) => SyncNote::Done(remote),
-            Err(text) => SyncNote::Failed(text),
-        });
-        if reloads_history(remote, succeeded) {
-            self.reload_history(cx);
+        match settle(remote, result) {
+            Settled::Choose(names) => {
+                graph.push_choice = Some(names);
+                cx.notify();
+            }
+            Settled::Note(note) => {
+                graph.sync_note = Some(note);
+                if reloads_history(remote, succeeded) {
+                    self.reload_history(cx);
+                }
+                self.refresh_working(cx);
+                cx.notify();
+            }
         }
-        self.refresh_working(cx);
-        cx.notify();
     }
 }
 
@@ -255,6 +270,23 @@ mod tests {
         assert!(reloads_history(Remote::Push, true));
     }
 
+
+    #[test]
+    fn a_push_that_needs_a_remote_asks_and_every_other_result_is_a_note() {
+        let names = vec!["origin".to_owned(), "alpha".to_owned()];
+        assert!(matches!(
+            settle(Remote::Push, Ok(SyncOutcome::ChoosePushRemote(names.clone()))),
+            Settled::Choose(chosen) if chosen == names
+        ));
+        assert!(matches!(
+            settle(Remote::Fetch, Ok(SyncOutcome::Done)),
+            Settled::Note(SyncNote::Done(Remote::Fetch))
+        ));
+        assert!(matches!(
+            settle(Remote::Push, Err("refused".to_owned())),
+            Settled::Note(SyncNote::Failed(text)) if text == "refused"
+        ));
+    }
 
     #[test]
     fn no_upstream_or_no_status_shows_no_number() {

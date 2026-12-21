@@ -1,7 +1,7 @@
 ## 1. Code
 
 - [x] 1.1 gitcore: `plan_push`, `push_upstream`, `push_to`, tests on real repositories (upstream, one remote, two remotes with `origin` first, no remote, push to a chosen remote sets the upstream).
-- [x] 1.2 app: `run_remote`, `push_to_remote`, `cancel_push_choice`, `push_choice`, the choice line.
+- [x] 1.2 app: `SyncOutcome`, `settle` (with a test), `run_remote`, `push_to_remote`, `cancel_push_choice`, `push_choice`, the choice line.
 
 ## 2. Docs
 
