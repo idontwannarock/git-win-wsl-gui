@@ -24,7 +24,7 @@ Open work found while building `v1-core` (archived in `openspec/changes/archive/
 - [ ] 8.20 Drop the loaded history of tabs that were not active for a long time, to save memory. Reload it on activation.
 - [ ] 8.21 Tab bookkeeping from the repo-tabs review: `Tab.key` always equals `key_of(&Tab.source)`, so drop the field and compute the key in `find`; the "no duplicate tab" check sits in three places of `Shell` (`open`, `restore`, `on_opened`) and `TabList::open` pushes without a check, so give `TabList` a key rule with unit tests (design D10(d) planned this); `TabList::active()` returns a bare index and `Shell` uses `usize::MAX` and `0` as stand-ins, so add `active_entry()`.
 - [x] 8.22 Done: the window opens centered in the visible screen area, at 1280 x 800 pixels or 90 percent of the visible area, whichever is smaller (`default_size` in `crates/app/src/window_size.rs`). Before, gpui used 1536 x 1095, which on a 1080-pixel screen put the title bar above the screen edge. The size, position, and maximized state of the last session are remembered since `window-state` (`crates/app/src/window_state.rs`).
-- [ ] 8.23 Cancel a running Fetch, Pull, or Push. A slow or stuck remote keeps the buttons grey until Git ends. Closing the tab does not stop the Git process.
+- [x] 8.23 Done in `cancel-remote-command`: the running button becomes `Cancel` and ends the Git process tree; closing the tab ends it too.
 - [x] 8.24 Done in `push-remote-choice`: a branch without an upstream pushes to the only remote, asks with a list (`origin` first) when there are several, and says so when there is none.
 - [ ] 8.25 Pull with merge or rebase, and show a conflict state. Today `Pull` is `--ff-only`, and a diverged branch needs a terminal.
 - [x] 8.26 Done in `remote-result-no-shift`: the result line is below the main area and always reserves one line, so a short result moves nothing. A multi-line error grows the line.
@@ -47,7 +47,7 @@ Open work found while building `v1-core` (archived in `openspec/changes/archive/
   - [x] 1. `keymap-trim-defaults`: six rare actions lose their default key.
   - [x] 2. Small fixes: 8.27 (done, `remote-result-clears`), 8.3 (closed, not a defect) with 8.12 (done, `folder-picker-error`), 8.4 with 8.14 (done, `wsl-error-message`).
   - [x] 3. 8.2 busy states (done, `busy-states`). 8.5 reload after an outside change of a branch (done, `refs-change-reload`).
-  - [ ] 4. 8.24 choose the remote of the first push (0 remotes: say so; 1: use it; 2 or more: a list, `origin` first). 8.23 cancel a remote command (the running button becomes `Cancel`).
+  - [x] 4. 8.24 (done, `push-remote-choice`) choose the remote of the first push (0 remotes: say so; 1: use it; 2 or more: a list, `origin` first). 8.23 cancel a remote command (the running button becomes `Cancel`; done, `cancel-remote-command`).
   - [ ] 5. The conflict screen: the state (merge, rebase, cherry-pick, revert), the conflicted files, `Abort` and `Continue`; the user edits the files in an editor and stages them. Folds in 8.10.
   - [ ] 6. Merge: `Merge into current branch` in the branch menu, check box "Always create a merge commit".
   - [ ] 7. 8.25 Pull: on a diverged branch ask `Merge`, `Rebase`, or `Cancel`.
