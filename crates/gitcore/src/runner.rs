@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Runner {
     Windows,
@@ -89,6 +91,16 @@ impl RepoLocation {
             Runner::Windows => self.path.clone(),
             Runner::Wsl { distro } => {
                 format!(r"\\wsl.localhost\{distro}{}", self.path.replace('/', "\\"))
+            }
+        }
+    }
+
+    pub(crate) fn open_git_path(&self, printed: &str) -> PathBuf {
+        match &self.runner {
+            Runner::Windows => Path::new(&self.path).join(printed),
+            Runner::Wsl { .. } => {
+                let path = if printed.starts_with('/') { printed.to_owned() } else { format!("{}/{printed}", self.path) };
+                PathBuf::from(Self { runner: self.runner.clone(), path }.open_path())
             }
         }
     }
@@ -230,6 +242,15 @@ mod tests {
     #[test]
     fn a_windows_path_never_equals_a_wsl_path() {
         assert_ne!(key_of(r"C:\home\me\repo"), key_of(r"\\wsl$\Ubuntu\home\me\repo"));
+    }
+
+    #[test]
+    fn a_path_printed_by_git_opens_from_windows() {
+        let open = |repo: &str, printed: &str| resolve_ok(repo).open_git_path(printed).to_string_lossy().replace('/', "\\");
+        assert_eq!(open(r"C:\code\repo", ".git/MERGE_HEAD"), r"C:\code\repo\.git\MERGE_HEAD");
+        assert_eq!(open(r"C:\code\tree", "D:/main/.git/worktrees/tree"), r"D:\main\.git\worktrees\tree");
+        assert_eq!(open(r"\\wsl$\Ubuntu\home\me", ".git/MERGE_HEAD"), r"\\wsl.localhost\Ubuntu\home\me\.git\MERGE_HEAD");
+        assert_eq!(open(r"\\wsl$\Ubuntu\home\me", "/srv/.git/x"), r"\\wsl.localhost\Ubuntu\srv\.git\x");
     }
 
     #[test]

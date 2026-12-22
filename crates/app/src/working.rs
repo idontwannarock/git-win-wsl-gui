@@ -1,4 +1,5 @@
 use crate::detail::{Load, file_row, name_and_folder};
+use crate::operation::{Stopped, operation_bar};
 use crate::repo_view::RepoView;
 use crate::keyboard::{ListNav, Step, list_region, stepped};
 use crate::keymap::{
@@ -8,6 +9,7 @@ use crate::keymap::{
 use gitcore::diff::worktree_file_patch;
 use gitcore::exec::CommandError;
 use gitcore::hunk::{LineSpan, PatchSide, discard_patch, hunk_at, hunk_patch, lines_patch};
+use gitcore::operation::{Operation, in_progress};
 use gitcore::index::{
     amend, commit, discard, discard_all, last_message, remove_untracked, stage, stage_all, unstage,
 };
@@ -49,6 +51,11 @@ fn label_when_due(label: &'static str, elapsed: Duration, delay: Duration) -> Op
 const LIST_WIDTH: f32 = 320.0;
 const COMMIT_ERROR_MAX_HEIGHT: f32 = 120.0;
 const PUSHED_AMEND_WARNING: &str = "Already pushed. Push is refused after the amend.";
+const CONFLICT_DIFF_MESSAGE: &str = "This file has conflicts. Edit it in an editor, then stage it to mark it resolved.";
+
+fn diff_unavailable(file: &WorkingFile) -> Option<&'static str> {
+    file.is_conflicted().then_some(CONFLICT_DIFF_MESSAGE)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -241,6 +248,7 @@ pub struct Working {
     patch_text: String,
     hovered: HoverTracker,
     pub error: Option<String>,
+    pub stopped: Option<Stopped>,
     action_error: Option<String>,
     staged_nav: ListNav,
     unstaged_nav: ListNav,
@@ -264,6 +272,7 @@ impl Working {
             patch_text: String::new(),
             hovered: HoverTracker::default(),
             error: None,
+            stopped: None,
             action_error: None,
             staged_nav: ListNav::new(cx),
             unstaged_nav: ListNav::new(cx),
@@ -691,19 +700,25 @@ impl RepoView {
         let location = graph.location.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { read_status(&location) });
+            .spawn(async move { (read_status(&location), in_progress(&location).ok().flatten()) });
         graph.working.status_task = Some(cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| this.finish_status(result, cx)).ok();
+            let (result, operation) = task.await;
+            this.update(cx, |this, cx| this.finish_status(result, operation, cx)).ok();
         }));
     }
 
-    fn finish_status(&mut self, result: Result<Status, StatusError>, cx: &mut Context<Self>) {
+    fn finish_status(
+        &mut self,
+        result: Result<Status, StatusError>,
+        operation: Option<Operation>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(graph) = self.graph_mut() else {
             return;
         };
         let working = &mut graph.working;
         working.status_task = None;
+        working.stopped = Stopped::updated(working.stopped.take(), operation);
         match result {
             Ok(status) => {
                 let groups = status.groups();
@@ -754,6 +769,12 @@ impl RepoView {
         let Some(file) = working.selected_file() else {
             return;
         };
+        if let Some(message) = diff_unavailable(file) {
+            working.patch = Some(Load::Failed(message.to_owned()));
+            working.patch_task = None;
+            cx.notify();
+            return;
+        }
         let kind = file.diff;
         let paths: Vec<String> = file.patch_paths().into_iter().map(str::to_owned).collect();
         let task = cx.background_executor().spawn(async move {
@@ -854,6 +875,16 @@ impl RepoView {
         action: impl FnOnce(&RepoLocation) -> Result<(), CommandError> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.run_action(label, action, Self::finish_action, cx);
+    }
+
+    pub fn run_action(
+        &mut self,
+        label: &'static str,
+        action: impl FnOnce(&RepoLocation) -> Result<(), CommandError> + Send + 'static,
+        finish: fn(&mut Self, Result<(), String>, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) {
         let Some(graph) = self.graph_mut() else {
             return;
         };
@@ -866,7 +897,7 @@ impl RepoView {
         });
         let started = cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| this.finish_action(result, cx)).ok();
+            this.update(cx, |this, cx| finish(this, result, cx)).ok();
         });
         self.start_action(label, started, cx);
     }
@@ -890,7 +921,7 @@ impl RepoView {
         cx.notify();
     }
 
-    fn finish_action(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+    pub fn finish_action(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
         let Some(graph) = self.graph_mut() else {
             return;
         };
@@ -1241,6 +1272,7 @@ pub fn changes_view(working: &Working, cx: &mut Context<RepoView>) -> AnyElement
         .gap_1()
         .children(working.error.clone().map(Label::new))
         .children(working.action_error.clone().map(Label::new))
+        .children(operation_bar(working, cx))
         .child(
             div()
                 .flex()
@@ -1258,6 +1290,17 @@ mod tests {
     use super::*;
     use gitcore::diff::WorktreeDiff;
     use gitcore::status::ConflictKind;
+
+    #[test]
+    fn a_conflicted_file_shows_a_message_in_place_of_its_diff() {
+        let conflicted = file(
+            "a.txt",
+            FileState::Conflicted(ConflictKind::BothModified),
+            WorktreeDiff::Unstaged,
+        );
+        assert_eq!(diff_unavailable(&conflicted), Some(CONFLICT_DIFF_MESSAGE));
+        assert_eq!(diff_unavailable(&modified()), None);
+    }
 
     #[test]
     fn a_fast_action_shows_no_busy_text() {

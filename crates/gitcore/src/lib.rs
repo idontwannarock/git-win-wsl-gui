@@ -7,6 +7,7 @@ pub mod hunk;
 pub mod index;
 pub mod lanes;
 pub mod log;
+pub mod operation;
 pub mod refs;
 pub mod remote;
 pub mod repo;

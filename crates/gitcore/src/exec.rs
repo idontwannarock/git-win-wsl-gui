@@ -49,6 +49,14 @@ impl GitOutput {
     pub fn success(&self) -> bool {
         self.code == Some(0)
     }
+
+    pub(crate) fn into_result(self) -> Result<(), CommandError> {
+        if self.success() {
+            return Ok(());
+        }
+        let text = format!("{}{}", String::from_utf8_lossy(&self.stdout), String::from_utf8_lossy(&self.stderr));
+        Err(CommandError::Failed(text.trim().to_owned()))
+    }
 }
 
 #[derive(Debug)]
@@ -141,6 +149,19 @@ impl RepoLocation {
             }
         };
         command.args(args);
+        command
+    }
+
+    pub(crate) fn command_with_env(&self, args: &[&str], name: &str, value: &str) -> Command {
+        let mut command = self.command(args);
+        command.env(name, value);
+        if matches!(self.runner, Runner::Wsl { .. }) {
+            let shared = match std::env::var("WSLENV") {
+                Ok(existing) if !existing.is_empty() => format!("{existing}:{name}"),
+                _ => name.to_owned(),
+            };
+            command.env("WSLENV", shared);
+        }
         command
     }
 
