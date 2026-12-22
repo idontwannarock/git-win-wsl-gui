@@ -78,6 +78,10 @@ impl WorkingFile {
         paths
     }
 
+    pub fn is_conflicted(&self) -> bool {
+        matches!(self.state, FileState::Conflicted(_))
+    }
+
     pub fn is_untracked(&self) -> bool {
         self.diff == WorktreeDiff::Untracked
     }

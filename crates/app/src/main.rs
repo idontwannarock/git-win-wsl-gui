@@ -7,6 +7,7 @@ mod graph;
 mod keyboard;
 mod keymap;
 mod motion;
+mod operation;
 mod repo_view;
 mod settings;
 mod shell;

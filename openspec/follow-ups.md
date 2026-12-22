@@ -11,7 +11,7 @@ Open work found while building `v1-core` (archived in `openspec/changes/archive/
 - [ ] 8.7 Benchmarks (tasks 3.4 and 7.2): 50,000-line diff scroll, re-run of the 2.5 numbers after 2.6, and the steady 33.3 ms slow state of the graph (cause unknown).
 - [x] 8.8 Done in repo-tabs: each tab is its own `RepoView` entity, and every task reports to its own entity. A late result cannot reach another repository.
 - [ ] 8.9 `git log --all` draws stash and notes commits as plain commits without a label (`crates/gitcore/src/stream.rs`). Use `--branches --remotes --tags HEAD`, or `--exclude=refs/stash --exclude=refs/notes/*`.
-- [ ] 8.10 A conflicted file shows a failed diff, because `git diff` prints `diff --cc` and the `gpui-component` parser rejects it. Show a clear message for it.
+- [x] 8.10 Done in `conflict-screen`: a conflicted file shows a message in place of its diff.
 - [x] 8.11 Done in remote-sync: `Working.branch` keeps `Status.branch`, and the Pull and Push buttons show its ahead and behind counts.
 - [x] 8.12 Done in `folder-picker-error`: a failed folder picker shows an error notification with the reason (`choose_folder` in `crates/app/src/shell.rs`); a cancel stays silent.
 - [ ] 8.13 The parse errors of `status`, `changes`, and `refs` hide the bad record and do not reach `app.log`. Add the record to the message and to the log.
@@ -48,7 +48,7 @@ Open work found while building `v1-core` (archived in `openspec/changes/archive/
   - [x] 2. Small fixes: 8.27 (done, `remote-result-clears`), 8.3 (closed, not a defect) with 8.12 (done, `folder-picker-error`), 8.4 with 8.14 (done, `wsl-error-message`).
   - [x] 3. 8.2 busy states (done, `busy-states`). 8.5 reload after an outside change of a branch (done, `refs-change-reload`).
   - [x] 4. 8.24 (done, `push-remote-choice`) choose the remote of the first push (0 remotes: say so; 1: use it; 2 or more: a list, `origin` first). 8.23 cancel a remote command (the running button becomes `Cancel`; done, `cancel-remote-command`).
-  - [ ] 5. The conflict screen: the state (merge, rebase, cherry-pick, revert), the conflicted files, `Abort` and `Continue`; the user edits the files in an editor and stages them. Folds in 8.10.
+  - [x] 5. (done, `conflict-screen`) The conflict screen: the state (merge, rebase, cherry-pick, revert), the conflicted files, `Abort` and `Continue`; the user edits the files in an editor and stages them. Folds in 8.10.
   - [ ] 6. Merge: `Merge into current branch` in the branch menu, check box "Always create a merge commit".
   - [ ] 7. 8.25 Pull: on a diverged branch ask `Merge`, `Rebase`, or `Cancel`.
   - [ ] 8. Plain rebase onto a branch; warn when the branch is already pushed.
@@ -63,3 +63,4 @@ Open work found while building `v1-core` (archived in `openspec/changes/archive/
 - [ ] 8.44 Interactive rebase (reorder, squash, edit the message, drop). The roadmap of 8.42 has only the plain rebase.
 - [ ] 8.45 Git notes (`git notes`, the refs `refs/notes/*`): show and edit them. The graph draws them as plain commits until 8.9 is done, and hides them after.
 - [ ] 8.46 The history stream (`LogStream::start`) shows a raw failure when WSL itself fails after the start (for example the distro stops while the log streams). Open, fetch, pull, push, and the other commands name the distro since `wsl-error-message`.
+- [ ] 8.47 The refs check (8.5) does not see a detached `HEAD` that moves outside the app, because `git for-each-ref` does not list it. Do it with roadmap item 11.

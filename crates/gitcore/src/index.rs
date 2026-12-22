@@ -76,16 +76,7 @@ pub fn last_message(location: &RepoLocation) -> Result<String, CommandError> {
 }
 
 fn run_commit(location: &RepoLocation, args: &[&str]) -> Result<(), CommandError> {
-    let output = location.run(args)?;
-    if output.success() {
-        return Ok(());
-    }
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Err(CommandError::Failed(text.trim().to_owned()))
+    location.run(args)?.into_result()
 }
 
 #[cfg(test)]

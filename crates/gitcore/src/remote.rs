@@ -1,20 +1,11 @@
 use crate::exec::{Cancel, CommandError};
-use crate::runner::{RepoLocation, Runner};
+use crate::runner::RepoLocation;
 use std::process::Command;
 
 const NO_PROMPT: &str = "GIT_TERMINAL_PROMPT";
 
 fn network_command(location: &RepoLocation, args: &[&str]) -> Command {
-    let mut command = location.command(args);
-    command.env(NO_PROMPT, "0");
-    if matches!(location.runner, Runner::Wsl { .. }) {
-        let shared = match std::env::var("WSLENV") {
-            Ok(existing) if !existing.is_empty() => format!("{existing}:{NO_PROMPT}"),
-            _ => NO_PROMPT.to_owned(),
-        };
-        command.env("WSLENV", shared);
-    }
-    command
+    location.command_with_env(args, NO_PROMPT, "0")
 }
 
 fn run_network(location: &RepoLocation, args: &[&str], cancel: &Cancel) -> Result<(), CommandError> {
