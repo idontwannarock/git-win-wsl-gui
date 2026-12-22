@@ -1,6 +1,6 @@
 use crate::graph::GraphState;
 use crate::repo_view::RepoView;
-use gitcore::exec::CommandError;
+use gitcore::exec::{Cancel, CommandError};
 use gitcore::remote::{PushPlan, fetch, plan_push, pull, push_to, push_upstream};
 use gitcore::runner::RepoLocation;
 use gitcore::status::Branch;
@@ -33,7 +33,25 @@ impl Remote {
 
 pub enum SyncNote {
     Done(Remote),
+    Cancelled,
     Failed(String),
+}
+
+pub struct RunningRemote {
+    remote: Remote,
+    cancel: Cancel,
+}
+
+impl RunningRemote {
+    fn cancel(&self) {
+        self.cancel.cancel();
+    }
+}
+
+impl Drop for RunningRemote {
+    fn drop(&mut self) {
+        self.cancel();
+    }
 }
 
 impl SyncNote {
@@ -42,6 +60,7 @@ impl SyncNote {
             Self::Done(Remote::Fetch) => "Fetched".to_owned(),
             Self::Done(Remote::Pull) => "Pulled".to_owned(),
             Self::Done(Remote::Push) => "Pushed".to_owned(),
+            Self::Cancelled => "Cancelled".to_owned(),
             Self::Failed(text) => text.clone(),
         }
     }
@@ -66,6 +85,7 @@ fn reloads_history(remote: Remote, succeeded: bool) -> bool {
 
 enum SyncOutcome {
     Done,
+    Cancelled,
     ChoosePushRemote(Vec<String>),
 }
 
@@ -78,6 +98,7 @@ fn settle(remote: Remote, result: Result<SyncOutcome, String>) -> Settled {
     match result {
         Ok(SyncOutcome::ChoosePushRemote(names)) => Settled::Choose(names),
         Ok(SyncOutcome::Done) => Settled::Note(SyncNote::Done(remote)),
+        Ok(SyncOutcome::Cancelled) => Settled::Note(SyncNote::Cancelled),
         Err(text) => Settled::Note(SyncNote::Failed(text)),
     }
 }
@@ -92,12 +113,13 @@ impl RepoView {
         let Some(location) = self.idle_location() else {
             return;
         };
-        self.run_remote(remote, cx, move || match remote {
-            Remote::Fetch => fetch(&location).map(|()| SyncOutcome::Done),
-            Remote::Pull => pull(&location).map(|()| SyncOutcome::Done),
+        self.run_remote(remote, cx, move |cancel| match remote {
+            Remote::Fetch => fetch(&location, cancel).map(|()| SyncOutcome::Done),
+            Remote::Pull => pull(&location, cancel).map(|()| SyncOutcome::Done),
             Remote::Push => match plan_push(&location)? {
-                PushPlan::Upstream => push_upstream(&location).map(|()| SyncOutcome::Done),
-                PushPlan::To(name) => push_to(&location, &name).map(|()| SyncOutcome::Done),
+                _ if cancel.is_requested() => Err(CommandError::Cancelled),
+                PushPlan::Upstream => push_upstream(&location, cancel).map(|()| SyncOutcome::Done),
+                PushPlan::To(name) => push_to(&location, &name, cancel).map(|()| SyncOutcome::Done),
                 PushPlan::Choose(names) => Ok(SyncOutcome::ChoosePushRemote(names)),
             },
         });
@@ -107,7 +129,15 @@ impl RepoView {
         let Some(location) = self.idle_location() else {
             return;
         };
-        self.run_remote(Remote::Push, cx, move || push_to(&location, &name).map(|()| SyncOutcome::Done));
+        self.run_remote(Remote::Push, cx, move |cancel| push_to(&location, &name, cancel).map(|()| SyncOutcome::Done));
+    }
+
+    pub fn cancel_remote(&mut self) {
+        if let Some(graph) = self.graph_mut()
+            && let Some(running) = &graph.running_remote
+        {
+            running.cancel();
+        }
     }
 
     pub fn cancel_push_choice(&mut self, cx: &mut Context<Self>) {
@@ -121,15 +151,23 @@ impl RepoView {
         &mut self,
         remote: Remote,
         cx: &mut Context<Self>,
-        command: impl FnOnce() -> Result<SyncOutcome, CommandError> + Send + 'static,
+        command: impl FnOnce(&Cancel) -> Result<SyncOutcome, CommandError> + Send + 'static,
     ) {
-        let task = cx
-            .background_executor()
-            .spawn(async move { command().map_err(|error| error.to_string()) });
+        let cancel = Cancel::default();
+        let for_command = cancel.clone();
+        let task = cx.background_executor().spawn(async move {
+            match command(&for_command) {
+                Err(CommandError::Cancelled) => Ok(SyncOutcome::Cancelled),
+                other => other.map_err(|error| error.to_string()),
+            }
+        });
         let started = cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| this.finish_sync(remote, result, cx)).ok();
         });
+        if let Some(graph) = self.graph_mut() {
+            graph.running_remote = Some(RunningRemote { remote, cancel });
+        }
         self.start_action_after(remote.running_text(), Duration::ZERO, started, cx);
     }
 
@@ -138,13 +176,14 @@ impl RepoView {
             return;
         };
         graph.working.finish_action();
-        let succeeded = result.is_ok();
+        graph.running_remote = None;
         match settle(remote, result) {
             Settled::Choose(names) => {
                 graph.push_choice = Some(names);
                 cx.notify();
             }
             Settled::Note(note) => {
+                let succeeded = matches!(note, SyncNote::Done(_));
                 graph.sync_note = Some(note);
                 if reloads_history(remote, succeeded) {
                     self.reload_history(cx);
@@ -159,28 +198,29 @@ impl RepoView {
 pub fn sync_buttons(graph: &GraphState, cx: &mut Context<RepoView>) -> Div {
     let labels = sync_labels(graph.working.branch.as_ref());
     let idle = !graph.working.busy();
+    let running = graph.running_remote.as_ref().map(|running| running.remote);
+    let button = |remote: Remote, id: &'static str, label: String, cx: &mut Context<RepoView>| {
+        if running == Some(remote) {
+            Button::new(id)
+                .label("Cancel")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.cancel_remote();
+                    cx.notify();
+                }))
+        } else {
+            Button::new(id)
+                .label(label)
+                .disabled(!idle)
+                .on_click(cx.listener(move |this, _, _, cx| this.sync(remote, cx)))
+        }
+    };
     div()
         .flex()
         .flex_none()
         .gap_2()
-        .child(
-            Button::new("fetch")
-                .label("Fetch")
-                .disabled(!idle)
-                .on_click(cx.listener(|this, _, _, cx| this.sync(Remote::Fetch, cx))),
-        )
-        .child(
-            Button::new("pull")
-                .label(labels.pull)
-                .disabled(!idle)
-                .on_click(cx.listener(|this, _, _, cx| this.sync(Remote::Pull, cx))),
-        )
-        .child(
-            Button::new("push")
-                .label(labels.push)
-                .disabled(!idle)
-                .on_click(cx.listener(|this, _, _, cx| this.sync(Remote::Push, cx))),
-        )
+        .child(button(Remote::Fetch, "fetch", "Fetch".to_owned(), cx))
+        .child(button(Remote::Pull, "pull", labels.pull, cx))
+        .child(button(Remote::Push, "push", labels.push, cx))
 }
 
 fn push_choice_line(names: &[String], cx: &mut Context<RepoView>) -> Div {
@@ -283,9 +323,24 @@ mod tests {
             Settled::Note(SyncNote::Done(Remote::Fetch))
         ));
         assert!(matches!(
+            settle(Remote::Pull, Ok(SyncOutcome::Cancelled)),
+            Settled::Note(SyncNote::Cancelled)
+        ));
+        assert!(matches!(
             settle(Remote::Push, Err("refused".to_owned())),
             Settled::Note(SyncNote::Failed(text)) if text == "refused"
         ));
+    }
+
+    #[test]
+    fn dropping_a_running_remote_cancels_its_command() {
+        let cancel = Cancel::default();
+        let running = RunningRemote { remote: Remote::Fetch, cancel: cancel.clone() };
+        assert!(!cancel.is_requested());
+
+        drop(running);
+
+        assert!(cancel.is_requested());
     }
 
     #[test]

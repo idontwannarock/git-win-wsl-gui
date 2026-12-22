@@ -2,14 +2,41 @@ use crate::runner::{RepoLocation, Runner};
 use crate::trace;
 use std::ffi::OsStr;
 use std::fmt;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const CANCEL_POLL: Duration = Duration::from_millis(25);
+const NOT_REQUESTED: u8 = 0;
+const REQUESTED: u8 = 1;
+const KILLED: u8 = 2;
+
+#[derive(Clone, Default)]
+pub struct Cancel(Arc<AtomicU8>);
+
+impl Cancel {
+    pub fn cancel(&self) {
+        let _ = self.0.compare_exchange(NOT_REQUESTED, REQUESTED, Ordering::SeqCst, Ordering::SeqCst);
+    }
+
+    pub fn is_requested(&self) -> bool {
+        self.0.load(Ordering::SeqCst) != NOT_REQUESTED
+    }
+
+    fn mark_killed(&self) {
+        self.0.store(KILLED, Ordering::SeqCst);
+    }
+
+    pub fn killed_the_command(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == KILLED
+    }
+}
 
 #[derive(Debug)]
 pub struct GitOutput {
@@ -46,6 +73,7 @@ impl std::error::Error for RunError {}
 pub enum CommandError {
     Run(RunError),
     Failed(String),
+    Cancelled,
 }
 
 impl fmt::Display for CommandError {
@@ -53,6 +81,7 @@ impl fmt::Display for CommandError {
         match self {
             Self::Run(error) => write!(f, "{error}"),
             Self::Failed(message) => write!(f, "{message}"),
+            Self::Cancelled => write!(f, "Cancelled"),
         }
     }
 }
@@ -138,6 +167,10 @@ impl RepoLocation {
         }
     }
 
+    pub(crate) fn run_cancellable(&self, command: Command, cancel: &Cancel) -> Result<GitOutput, RunError> {
+        self.name_distro(execute_cancellable(command, cancel))
+    }
+
     pub fn run_checked(&self, args: &[&str]) -> Result<Vec<u8>, CommandError> {
         let output = self.run(args)?;
         if output.success() {
@@ -193,6 +226,60 @@ pub fn run_command(command: Command) -> Result<GitOutput, RunError> {
     execute(command, None)
 }
 
+fn kill_tree(child: &mut std::process::Child) {
+    let mut taskkill = Command::new("taskkill");
+    taskkill.args(["/PID", &child.id().to_string(), "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null());
+    hide_window(&mut taskkill);
+    let _ = taskkill.status();
+    let _ = child.kill();
+}
+
+fn output_cancellable(command: &mut Command, cancel: &Cancel) -> io::Result<Output> {
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let mut stdout = child.stdout.take().expect("stdout is piped");
+    let mut stderr = child.stderr.take().expect("stderr is piped");
+    std::thread::scope(|scope| {
+        let out = scope.spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stdout.read_to_end(&mut bytes);
+            bytes
+        });
+        let err = scope.spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stderr.read_to_end(&mut bytes);
+            bytes
+        });
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if cancel.is_requested() {
+                kill_tree(&mut child);
+                let status = child.wait()?;
+                if !status.success() {
+                    cancel.mark_killed();
+                }
+                break status;
+            }
+            std::thread::sleep(CANCEL_POLL);
+        };
+        Ok(Output {
+            status,
+            stdout: out.join().unwrap_or_default(),
+            stderr: err.join().unwrap_or_default(),
+        })
+    })
+}
+
+fn execute_cancellable(mut command: Command, cancel: &Cancel) -> Result<GitOutput, RunError> {
+    hide_window(&mut command);
+    let program = command.get_program().to_string_lossy().into_owned();
+    let started = Instant::now();
+    let result = output_cancellable(&mut command, cancel);
+    traced_output(&command, program, started, result)
+}
+
 fn execute(mut command: Command, input: Option<&[u8]>) -> Result<GitOutput, RunError> {
     hide_window(&mut command);
     let program = command.get_program().to_string_lossy().into_owned();
@@ -201,10 +288,19 @@ fn execute(mut command: Command, input: Option<&[u8]>) -> Result<GitOutput, RunE
         Some(input) => output_with_input(&mut command, input),
         None => command.output(),
     };
+    traced_output(&command, program, started, result)
+}
+
+fn traced_output(
+    command: &Command,
+    program: String,
+    started: Instant,
+    result: io::Result<Output>,
+) -> Result<GitOutput, RunError> {
     trace::record(|| {
         format!(
             "{} -> {}",
-            trace::describe_command(&command),
+            trace::describe_command(command),
             trace::describe_outcome(&result, started.elapsed())
         )
     });

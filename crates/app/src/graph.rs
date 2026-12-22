@@ -1,7 +1,7 @@
 use crate::branches::BranchPanel;
 use crate::detail::Detail;
 use crate::keyboard::ListNav;
-use crate::sync::SyncNote;
+use crate::sync::{RunningRemote, SyncNote};
 use crate::theme::{MUTED, lane_color};
 use crate::working::{Mode, Working};
 use gitcore::lanes::{GraphRow, LaneLayout};
@@ -43,6 +43,7 @@ pub struct GraphState {
     pub error: Option<String>,
     pub sync_note: Option<SyncNote>,
     pub push_choice: Option<Vec<String>>,
+    pub running_remote: Option<RunningRemote>,
     pub reading: Option<Task<()>>,
     pub refs_task: Option<Task<()>>,
     pub stream: Option<LogStream>,
@@ -80,6 +81,7 @@ impl GraphState {
             error: None,
             sync_note: None,
             push_choice: None,
+            running_remote: None,
             reading: None,
             refs_task: None,
             stream: Some(opened.stream),

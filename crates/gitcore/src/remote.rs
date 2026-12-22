@@ -1,4 +1,4 @@
-use crate::exec::{CommandError, run_command};
+use crate::exec::{Cancel, CommandError};
 use crate::runner::{RepoLocation, Runner};
 use std::process::Command;
 
@@ -17,9 +17,11 @@ fn network_command(location: &RepoLocation, args: &[&str]) -> Command {
     command
 }
 
-fn run_network(location: &RepoLocation, args: &[&str]) -> Result<(), CommandError> {
-    let output = location.name_distro(run_command(network_command(location, args)))?;
-    if output.success() {
+fn run_network(location: &RepoLocation, args: &[&str], cancel: &Cancel) -> Result<(), CommandError> {
+    let output = location.run_cancellable(network_command(location, args), cancel)?;
+    if cancel.killed_the_command() {
+        Err(CommandError::Cancelled)
+    } else if output.success() {
         Ok(())
     } else {
         Err(CommandError::Failed(error_text(&output.stderr)))
@@ -33,12 +35,12 @@ fn error_text(stderr: &[u8]) -> String {
     if cause.trim().is_empty() { text.trim().to_owned() } else { cause.trim().to_owned() }
 }
 
-pub fn fetch(location: &RepoLocation) -> Result<(), CommandError> {
-    run_network(location, &["fetch", "--all", "--prune"])
+pub fn fetch(location: &RepoLocation, cancel: &Cancel) -> Result<(), CommandError> {
+    run_network(location, &["fetch", "--all", "--prune"], cancel)
 }
 
-pub fn pull(location: &RepoLocation) -> Result<(), CommandError> {
-    run_network(location, &["pull", "--ff-only"])
+pub fn pull(location: &RepoLocation, cancel: &Cancel) -> Result<(), CommandError> {
+    run_network(location, &["pull", "--ff-only"], cancel)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -77,12 +79,12 @@ pub fn plan_push(location: &RepoLocation) -> Result<PushPlan, CommandError> {
     }
 }
 
-pub fn push_upstream(location: &RepoLocation) -> Result<(), CommandError> {
-    run_network(location, &["push"])
+pub fn push_upstream(location: &RepoLocation, cancel: &Cancel) -> Result<(), CommandError> {
+    run_network(location, &["push"], cancel)
 }
 
-pub fn push_to(location: &RepoLocation, remote: &str) -> Result<(), CommandError> {
-    run_network(location, &["push", "--set-upstream", remote, "HEAD"])
+pub fn push_to(location: &RepoLocation, remote: &str, cancel: &Cancel) -> Result<(), CommandError> {
+    run_network(location, &["push", "--set-upstream", remote, "HEAD"], cancel)
 }
 
 pub fn delete_remote_branch(location: &RepoLocation, remote_branch: &str) -> Result<(), CommandError> {
@@ -96,7 +98,7 @@ pub fn delete_remote_branch(location: &RepoLocation, remote_branch: &str) -> Res
         })
         .max_by_key(|(remote, _)| remote.len())
         .ok_or_else(|| CommandError::Failed(format!("no remote matches {remote_branch}")))?;
-    run_network(location, &["push", remote, "--delete", &format!("refs/heads/{branch}")])
+    run_network(location, &["push", remote, "--delete", &format!("refs/heads/{branch}")], &Cancel::default())
 }
 
 #[cfg(test)]
@@ -147,7 +149,7 @@ mod tests {
         pair.other.commit("two");
         pair.other.git(&["push", "-q"]);
 
-        fetch(&pair.mine.location).unwrap();
+        fetch(&pair.mine.location, &Cancel::default()).unwrap();
 
         assert_eq!(rev(&pair.mine, "origin/main"), rev(&pair.other, "HEAD"));
         assert_ne!(rev(&pair.mine, "main"), rev(&pair.other, "HEAD"));
@@ -158,11 +160,11 @@ mod tests {
     fn fetch_removes_a_branch_deleted_on_the_remote() {
         let pair = pair();
         pair.other.git(&["push", "-q", "origin", "main:topic"]);
-        fetch(&pair.mine.location).unwrap();
+        fetch(&pair.mine.location, &Cancel::default()).unwrap();
         assert!(remote_branches(&pair.mine).contains("origin/topic"));
 
         pair.other.git(&["push", "-q", "origin", "--delete", "topic"]);
-        fetch(&pair.mine.location).unwrap();
+        fetch(&pair.mine.location, &Cancel::default()).unwrap();
 
         assert!(!remote_branches(&pair.mine).contains("origin/topic"));
     }
@@ -173,7 +175,7 @@ mod tests {
         let missing = pair.mine.dir.path().join("nowhere");
         pair.mine.git(&["remote", "set-url", "origin", missing.to_str().unwrap()]);
 
-        let error = fetch(&pair.mine.location).unwrap_err();
+        let error = fetch(&pair.mine.location, &Cancel::default()).unwrap_err();
 
         assert!(matches!(&error, CommandError::Failed(text) if !text.is_empty()), "{error:?}");
     }
@@ -181,7 +183,7 @@ mod tests {
     #[test]
     fn fetch_in_a_repository_with_no_remote_succeeds() {
         let repo = TempRepo::new();
-        assert!(fetch(&repo.location).is_ok());
+        assert!(fetch(&repo.location, &Cancel::default()).is_ok());
     }
 
     #[test]
@@ -222,8 +224,8 @@ mod tests {
 
     fn push_planned(location: &RepoLocation) -> Result<(), CommandError> {
         match plan_push(location)? {
-            PushPlan::Upstream => push_upstream(location),
-            PushPlan::To(remote) => push_to(location, &remote),
+            PushPlan::Upstream => push_upstream(location, &Cancel::default()),
+            PushPlan::To(remote) => push_to(location, &remote, &Cancel::default()),
             PushPlan::Choose(remotes) => panic!("the test repository has several remotes: {remotes:?}"),
         }
     }
@@ -237,7 +239,7 @@ mod tests {
         let pair = pair();
         other_pushes_a_commit(&pair);
 
-        pull(&pair.mine.location).unwrap();
+        pull(&pair.mine.location, &Cancel::default()).unwrap();
 
         assert_eq!(rev(&pair.mine, "main"), rev(&pair.other, "HEAD"));
         assert_eq!(std::fs::read_to_string(pair.mine.dir.path().join("b.txt")).unwrap(), "two");
@@ -251,7 +253,7 @@ mod tests {
         pair.mine.commit("local");
         let before = rev(&pair.mine, "HEAD");
 
-        let result = pull(&pair.mine.location);
+        let result = pull(&pair.mine.location, &Cancel::default());
 
         let Err(CommandError::Failed(text)) = result else {
             panic!("pull should fail");
@@ -272,14 +274,14 @@ mod tests {
     #[test]
     fn pull_when_up_to_date_succeeds() {
         let pair = pair();
-        assert!(pull(&pair.mine.location).is_ok());
+        assert!(pull(&pair.mine.location, &Cancel::default()).is_ok());
     }
 
     #[test]
     fn pull_on_a_branch_with_no_upstream_reports_the_git_error() {
         let pair = pair();
         pair.mine.git(&["switch", "-q", "-c", "solo"]);
-        assert!(failed_with_text(pull(&pair.mine.location)));
+        assert!(failed_with_text(pull(&pair.mine.location, &Cancel::default())));
     }
 
     #[test]
@@ -348,8 +350,8 @@ mod tests {
         peer.run_checked(&["add", "-A"]).unwrap();
         peer.run_checked(&["commit", "-q", "-m", "two"]).unwrap();
         push_planned(&peer).unwrap();
-        fetch(&work).unwrap();
-        pull(&work).unwrap();
+        fetch(&work, &Cancel::default()).unwrap();
+        pull(&work, &Cancel::default()).unwrap();
 
         let head = |repo: &RepoLocation| repo.run_checked(&["rev-parse", "HEAD"]).unwrap();
         assert_eq!(head(&work), head(&peer));
@@ -363,6 +365,73 @@ mod tests {
         assert!(failed_with_text(push_planned(&repo.location)));
     }
 
+    fn stall_the_remote(repo: &TempRepo) {
+        repo.git(&["config", "protocol.ext.allow", "always"]);
+        repo.git(&["remote", "set-url", "origin", "ext::sleep 60"]);
+    }
+
+    fn cancel_after(cancel: &Cancel, delay: std::time::Duration) -> std::thread::JoinHandle<()> {
+        let cancel = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(delay);
+            cancel.cancel();
+        })
+    }
+
+    #[test]
+    fn cancel_stops_a_fetch_that_waits_for_the_remote() {
+        let pair = pair();
+        stall_the_remote(&pair.mine);
+        let cancel = Cancel::default();
+        let canceller = cancel_after(&cancel, std::time::Duration::from_millis(700));
+        let started = std::time::Instant::now();
+
+        let result = fetch(&pair.mine.location, &cancel);
+
+        canceller.join().unwrap();
+        assert!(matches!(result, Err(CommandError::Cancelled)), "{result:?}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn cancel_stops_a_push_and_a_pull_too() {
+        let pair = pair();
+        stall_the_remote(&pair.mine);
+        pair.mine.write("b.txt", "two");
+        pair.mine.commit("two");
+        for run in [push_upstream, pull] {
+            let cancel = Cancel::default();
+            let canceller = cancel_after(&cancel, std::time::Duration::from_millis(700));
+
+            let started = std::time::Instant::now();
+            let result = run(&pair.mine.location, &cancel);
+
+            canceller.join().unwrap();
+            assert!(matches!(result, Err(CommandError::Cancelled)), "{result:?}");
+            assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+        }
+    }
+
+    #[test]
+    fn cancel_stops_a_fetch_in_a_wsl_repository() {
+        let Some(scratch) = crate::testutil::WslScratch::create() else {
+            return;
+        };
+        let root = RepoLocation::parse(&scratch.unc()).unwrap();
+        root.run_checked(&["init", "-q", "work"]).unwrap();
+        let work = RepoLocation::parse(&format!(r"{}\work", scratch.unc())).unwrap();
+        work.run_checked(&["config", "protocol.ext.allow", "always"]).unwrap();
+        work.run_checked(&["remote", "add", "origin", "ext::sleep 60"]).unwrap();
+        let cancel = Cancel::default();
+        let canceller = cancel_after(&cancel, std::time::Duration::from_millis(2500));
+
+        let started = std::time::Instant::now();
+        let result = fetch(&work, &cancel);
+
+        canceller.join().unwrap();
+        assert!(matches!(result, Err(CommandError::Cancelled)), "{result:?}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "{:?}", started.elapsed());
+    }
     #[test]
     fn a_branch_with_an_upstream_pushes_to_it() {
         let pair = pair();
@@ -414,7 +483,7 @@ mod tests {
         pair.mine.write("b.txt", "two");
         pair.mine.commit("two");
 
-        push_to(&pair.mine.location, "alpha").unwrap();
+        push_to(&pair.mine.location, "alpha", &Cancel::default()).unwrap();
 
         assert_eq!(remote_rev(&pair, "feature"), rev(&pair.mine, "HEAD"));
         assert_eq!(rev(&pair.mine, "feature@{u}"), rev(&pair.mine, "alpha/feature"));
@@ -455,7 +524,7 @@ mod tests {
         let pair = pair();
         let bare = RepoLocation::parse(&pair.bare_path).unwrap();
         bare.run_checked(&["update-ref", "refs/heads/-x", "refs/heads/main"]).unwrap();
-        fetch(&pair.mine.location).unwrap();
+        fetch(&pair.mine.location, &Cancel::default()).unwrap();
         assert!(remote_branches(&pair.mine).contains("origin/-x"));
 
         delete_remote_branch(&pair.mine.location, "origin/-x").unwrap();
