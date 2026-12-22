@@ -25,7 +25,7 @@ impl Cancel {
         let _ = self.0.compare_exchange(NOT_REQUESTED, REQUESTED, Ordering::SeqCst, Ordering::SeqCst);
     }
 
-    fn requested(&self) -> bool {
+    pub fn is_requested(&self) -> bool {
         self.0.load(Ordering::SeqCst) != NOT_REQUESTED
     }
 
@@ -254,10 +254,13 @@ fn output_cancellable(command: &mut Command, cancel: &Cancel) -> io::Result<Outp
             if let Some(status) = child.try_wait()? {
                 break status;
             }
-            if cancel.requested() {
+            if cancel.is_requested() {
                 kill_tree(&mut child);
-                cancel.mark_killed();
-                break child.wait()?;
+                let status = child.wait()?;
+                if !status.success() {
+                    cancel.mark_killed();
+                }
+                break status;
             }
             std::thread::sleep(CANCEL_POLL);
         };
@@ -274,15 +277,7 @@ fn execute_cancellable(mut command: Command, cancel: &Cancel) -> Result<GitOutpu
     let program = command.get_program().to_string_lossy().into_owned();
     let started = Instant::now();
     let result = output_cancellable(&mut command, cancel);
-    trace::record(|| {
-        format!(
-            "{} -> {}",
-            trace::describe_command(&command),
-            trace::describe_outcome(&result, started.elapsed())
-        )
-    });
-    let output = result.map_err(|source| RunError::Spawn { program, distro: None, source })?;
-    Ok(GitOutput { code: output.status.code(), stdout: output.stdout, stderr: output.stderr })
+    traced_output(&command, program, started, result)
 }
 
 fn execute(mut command: Command, input: Option<&[u8]>) -> Result<GitOutput, RunError> {
@@ -293,10 +288,19 @@ fn execute(mut command: Command, input: Option<&[u8]>) -> Result<GitOutput, RunE
         Some(input) => output_with_input(&mut command, input),
         None => command.output(),
     };
+    traced_output(&command, program, started, result)
+}
+
+fn traced_output(
+    command: &Command,
+    program: String,
+    started: Instant,
+    result: io::Result<Output>,
+) -> Result<GitOutput, RunError> {
     trace::record(|| {
         format!(
             "{} -> {}",
-            trace::describe_command(&command),
+            trace::describe_command(command),
             trace::describe_outcome(&result, started.elapsed())
         )
     });

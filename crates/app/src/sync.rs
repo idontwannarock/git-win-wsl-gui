@@ -42,9 +42,15 @@ pub struct RunningRemote {
     cancel: Cancel,
 }
 
+impl RunningRemote {
+    fn cancel(&self) {
+        self.cancel.cancel();
+    }
+}
+
 impl Drop for RunningRemote {
     fn drop(&mut self) {
-        self.cancel.cancel();
+        self.cancel();
     }
 }
 
@@ -111,6 +117,7 @@ impl RepoView {
             Remote::Fetch => fetch(&location, cancel).map(|()| SyncOutcome::Done),
             Remote::Pull => pull(&location, cancel).map(|()| SyncOutcome::Done),
             Remote::Push => match plan_push(&location)? {
+                _ if cancel.is_requested() => Err(CommandError::Cancelled),
                 PushPlan::Upstream => push_upstream(&location, cancel).map(|()| SyncOutcome::Done),
                 PushPlan::To(name) => push_to(&location, &name, cancel).map(|()| SyncOutcome::Done),
                 PushPlan::Choose(names) => Ok(SyncOutcome::ChoosePushRemote(names)),
@@ -129,7 +136,7 @@ impl RepoView {
         if let Some(graph) = self.graph_mut()
             && let Some(running) = &graph.running_remote
         {
-            running.cancel.cancel();
+            running.cancel();
         }
     }
 
@@ -158,10 +165,10 @@ impl RepoView {
             let result = task.await;
             this.update(cx, |this, cx| this.finish_sync(remote, result, cx)).ok();
         });
-        self.start_action_after(remote.running_text(), Duration::ZERO, started, cx);
         if let Some(graph) = self.graph_mut() {
             graph.running_remote = Some(RunningRemote { remote, cancel });
         }
+        self.start_action_after(remote.running_text(), Duration::ZERO, started, cx);
     }
 
     fn finish_sync(&mut self, remote: Remote, result: Result<SyncOutcome, String>, cx: &mut Context<Self>) {
@@ -323,6 +330,17 @@ mod tests {
             settle(Remote::Push, Err("refused".to_owned())),
             Settled::Note(SyncNote::Failed(text)) if text == "refused"
         ));
+    }
+
+    #[test]
+    fn dropping_a_running_remote_cancels_its_command() {
+        let cancel = Cancel::default();
+        let running = RunningRemote { remote: Remote::Fetch, cancel: cancel.clone() };
+        assert!(!cancel.is_requested());
+
+        drop(running);
+
+        assert!(cancel.is_requested());
     }
 
     #[test]

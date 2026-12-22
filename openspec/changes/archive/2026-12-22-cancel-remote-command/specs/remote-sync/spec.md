@@ -20,6 +20,10 @@ The system SHALL end a running Fetch, Pull, or Push, with the processes that it 
 - **WHEN** a fetch waits for a remote that does not answer and the user presses `Cancel`
 - **THEN** the Git process ends, the result line shows `Cancelled`, and all three buttons work again
 
+#### Scenario: A cancelled fetch reloads
+- **WHEN** the user cancels a fetch
+- **THEN** the history and the branch list reload
+
 #### Scenario: The tab closes
 - **WHEN** a fetch runs and the user closes its tab
 - **THEN** the Git process ends

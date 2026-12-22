@@ -11,3 +11,4 @@
 
 - [x] 3.1 `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo build --release`, `openspec validate cancel-remote-command`.
 - [x] 3.2 Hand check on the release build: with a remote that does not answer, `Fetch` shows `Cancel`; `Cancel` ends it, the result line shows `Cancelled`, the buttons work again; closing a tab with a running Fetch ends the Git process.
+- [x] 3.3 Not covered by an automated test: the tab-close scenario (the unit test covers the drop of `RunningRemote`, the hand check covers the tab) and the kill of the helper process in WSL (the WSL test asserts `Cancelled` and a time bound; a `git remote-ext` process was checked by hand in a scratch run).

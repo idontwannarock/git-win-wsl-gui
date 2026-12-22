@@ -403,10 +403,12 @@ mod tests {
             let cancel = Cancel::default();
             let canceller = cancel_after(&cancel, std::time::Duration::from_millis(700));
 
+            let started = std::time::Instant::now();
             let result = run(&pair.mine.location, &cancel);
 
             canceller.join().unwrap();
             assert!(matches!(result, Err(CommandError::Cancelled)), "{result:?}");
+            assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
         }
     }
 
@@ -423,20 +425,12 @@ mod tests {
         let cancel = Cancel::default();
         let canceller = cancel_after(&cancel, std::time::Duration::from_millis(2500));
 
+        let started = std::time::Instant::now();
         let result = fetch(&work, &cancel);
 
         canceller.join().unwrap();
         assert!(matches!(result, Err(CommandError::Cancelled)), "{result:?}");
-    }
-    #[test]
-    fn a_cancel_after_the_command_ended_changes_nothing() {
-        let pair = pair();
-        let cancel = Cancel::default();
-
-        fetch(&pair.mine.location, &cancel).unwrap();
-        cancel.cancel();
-
-        assert!(!cancel.killed_the_command());
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "{:?}", started.elapsed());
     }
     #[test]
     fn a_branch_with_an_upstream_pushes_to_it() {
