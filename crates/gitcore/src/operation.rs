@@ -1,4 +1,4 @@
-use crate::exec::{CommandError, run_command};
+use crate::exec::{CommandError, GitOutput, run_command};
 use crate::runner::RepoLocation;
 use std::path::PathBuf;
 
@@ -72,14 +72,23 @@ fn has_conflicts(location: &RepoLocation) -> Result<bool, CommandError> {
     Ok(!location.run_checked(&["ls-files", "--unmerged"])?.is_empty())
 }
 
+pub(crate) fn stopped_on_conflicts(
+    location: &RepoLocation,
+    operation: Operation,
+    output: GitOutput,
+) -> Result<bool, CommandError> {
+    if !output.success() && has_conflicts(location)? && in_progress(location)? == Some(operation) {
+        return Ok(true);
+    }
+    output.into_result().map(|()| false)
+}
+
 pub fn continue_operation(location: &RepoLocation, operation: Operation) -> Result<(), CommandError> {
     let command = location.command_with_env(&[operation.command(), "--continue"], "GIT_EDITOR", "true");
     let output = location.name_distro(run_command(command))?;
-    if !output.success() && has_conflicts(location)? {
-        return Ok(());
-    }
-    output.into_result()
+    stopped_on_conflicts(location, operation, output).map(drop)
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

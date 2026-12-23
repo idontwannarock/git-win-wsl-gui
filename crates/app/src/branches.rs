@@ -1,15 +1,17 @@
 use crate::graph::GraphState;
 use crate::repo_view::RepoView;
+use crate::sync::SyncNote;
 use crate::keyboard::{Step, list_region, stepped};
 use crate::keymap::{
-    BranchCheckout, BranchCreate, BranchCreateHere, BranchDelete, BranchRename, ListNext, ListPrevious,
-    Region,
+    BranchCheckout, BranchCreate, BranchCreateHere, BranchDelete, BranchMerge, BranchRename, ListNext,
+    ListPrevious, Region,
 };
 use gitcore::branch::{
     DeleteMode, StartPoint, checkout_local, checkout_remote, create, delete, remote_counterpart,
     rename, same_branch_name,
 };
 use gitcore::log::Oid;
+use gitcore::merge::{MergeOutcome, merge};
 use gitcore::refs::{RefKind, RefLabel};
 use gitcore::remote::delete_remote_branch;
 use gpui::{
@@ -56,7 +58,16 @@ struct Start {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+struct MergePrompt {
+    kind: RefKind,
+    from: String,
+    into: String,
+    always_commit: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Prompt {
+    Merge(MergePrompt),
     Delete(DeletePrompt),
     Rename(String),
     Create(Option<Start>),
@@ -119,8 +130,50 @@ impl BranchPanel {
         self.prompt = Some(Prompt::Delete(prompt));
     }
 
+    pub fn clear_error(&mut self) {
+        self.error = None;
+    }
+
+    fn current_branch(&self) -> Option<&str> {
+        self.entries.iter().find_map(|entry| match entry {
+            Entry::Branch(label) if label.is_head => Some(label.name.as_str()),
+            _ => None,
+        })
+    }
+
+    fn ask_merge(&mut self) {
+        let (Some(into), Some(source)) = (self.current_branch(), self.selected_branch()) else {
+            return;
+        };
+        if source.is_head {
+            return;
+        }
+        self.prompt = Some(Prompt::Merge(MergePrompt {
+            kind: source.kind,
+            from: source.name.clone(),
+            into: into.to_owned(),
+            always_commit: false,
+        }));
+    }
+
+    fn toggle_always_commit(&mut self) {
+        if let Some(Prompt::Merge(prompt)) = self.prompt.as_mut() {
+            prompt.always_commit = !prompt.always_commit;
+        }
+    }
+
+    fn take_merge(&mut self) -> Option<MergePrompt> {
+        match self.prompt.take() {
+            Some(Prompt::Merge(prompt)) => Some(prompt),
+            other => {
+                self.prompt = other;
+                None
+            }
+        }
+    }
+
     fn ask_rename(&mut self, name: &str) -> bool {
-        let exists = self.local_branch_exists(name);
+        let exists = self.find_branch(RefKind::Branch, name).is_some();
         if exists {
             self.prompt = Some(Prompt::Rename(name.to_owned()));
         }
@@ -161,9 +214,10 @@ impl BranchPanel {
         }
     }
 
-    fn local_branch_exists(&self, name: &str) -> bool {
-        self.entries.iter().any(|entry| {
-            matches!(entry, Entry::Branch(label) if label.kind == RefKind::Branch && label.name == name)
+    fn find_branch(&self, kind: RefKind, name: &str) -> Option<&RefLabel> {
+        self.entries.iter().find_map(|entry| match entry {
+            Entry::Branch(label) if label.kind == kind && label.name == name => Some(label),
+            _ => None,
         })
     }
 
@@ -210,7 +264,10 @@ impl BranchPanel {
         self.entries = entries(refs);
         let stale = match &self.prompt {
             Some(Prompt::Delete(_)) => !self.can_delete(),
-            Some(Prompt::Rename(name)) => !self.local_branch_exists(name),
+            Some(Prompt::Rename(name)) => self.find_branch(RefKind::Branch, name).is_none(),
+            Some(Prompt::Merge(MergePrompt { kind, from, into, .. })) => {
+                self.find_branch(*kind, from).is_none() || self.current_branch() != Some(into)
+            }
             _ => false,
         };
         if stale {
@@ -226,10 +283,7 @@ impl BranchPanel {
 
     fn selected_branch(&self) -> Option<&RefLabel> {
         let (kind, name) = self.selected.as_ref()?;
-        self.entries.iter().find_map(|entry| match entry {
-            Entry::Branch(label) if label.kind == *kind && label.name == *name => Some(label),
-            _ => None,
-        })
+        self.find_branch(*kind, name)
     }
 
     fn selected_start(&self) -> Option<Start> {
@@ -493,6 +547,71 @@ impl RepoView {
         self.finish_branch_command(result, cx);
     }
 
+    pub fn ask_merge(&mut self, cx: &mut Context<Self>) {
+        if let Some(graph) = self.graph_mut()
+            && !graph.working.busy()
+            && graph.working.stopped.is_none()
+        {
+            graph.branches.ask_merge();
+            cx.notify();
+        }
+    }
+
+    fn toggle_always_commit(&mut self, cx: &mut Context<Self>) {
+        if let Some(graph) = self.graph_mut() {
+            graph.branches.toggle_always_commit();
+            cx.notify();
+        }
+    }
+
+    fn confirm_merge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(graph) = self.graph_mut() else {
+            return;
+        };
+        if graph.working.busy() || graph.working.stopped.is_some() {
+            return;
+        }
+        let Some(prompt) = graph.branches.take_merge() else {
+            return;
+        };
+        graph.branches.error = None;
+        let location = graph.location.clone();
+        let source = start_point(prompt.kind, &prompt.from);
+        let task = cx.background_executor().spawn(async move {
+            merge(&location, &source, &prompt.into, prompt.always_commit)
+                .map(|outcome| (outcome, prompt))
+                .map_err(|error| error.to_string())
+        });
+        let started = cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| this.finish_merge(result, window, cx)).ok();
+        });
+        self.start_action("Merging...", started, cx);
+    }
+
+    fn finish_merge(
+        &mut self,
+        result: Result<(MergeOutcome, MergePrompt), String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok((MergeOutcome::UpToDate, MergePrompt { from, into, .. })) => {
+                if let Some(graph) = self.graph_mut() {
+                    graph.working.finish_action();
+                    graph.sync_note = Some(SyncNote::NothingToMerge { from, into });
+                }
+                self.refresh_working(cx);
+                cx.notify();
+            }
+            Ok((MergeOutcome::Merged, _)) => self.finish_branch_command(Ok(()), cx),
+            Ok((MergeOutcome::Stopped, _)) => {
+                self.finish_branch_command(Ok(()), cx);
+                self.show_changes_without_focus(window, cx);
+            }
+            Err(text) => self.finish_branch_command(Err(text), cx),
+        }
+    }
     pub fn ask_delete(&mut self, cx: &mut Context<Self>) {
         if let Some(graph) = self.graph_mut()
             && !graph.working.busy()
@@ -623,6 +742,7 @@ impl RepoView {
         };
         let busy = graph.working.busy();
         let panel = &graph.branches;
+        let can_merge = !busy && graph.working.stopped.is_none() && panel.current_branch().is_some();
         range
             .filter_map(|index| panel.entries.get(index).map(|entry| (index, entry)))
             .map(|(index, entry)| match entry {
@@ -679,6 +799,7 @@ impl RepoView {
                             label.name.clone(),
                             label.is_head,
                             busy,
+                            can_merge,
                         ))
                         .into_any_element()
                 }
@@ -714,11 +835,13 @@ fn branch_row_menu(
     name: String,
     is_head: bool,
     busy: bool,
+    can_merge: bool,
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
     let create = create_branch_here(view.clone(), start_point(kind, &name), name.clone());
     move |menu, window, cx| {
         let local = kind == RefKind::Branch;
         let (checkout_view, checkout_name) = (view.clone(), name.clone());
+        let (merge_view, merge_name) = (view.clone(), name.clone());
         let (rename_view, rename_name) = (view.clone(), name.clone());
         let (delete_view, delete_name) = (view.clone(), name.clone());
         let mut menu = menu.item(
@@ -729,6 +852,17 @@ fn branch_row_menu(
                     checkout_view.update(cx, |this, cx| {
                         this.select_branch(kind, name, cx);
                         this.checkout_selected(cx);
+                    });
+                }),
+        )
+        .item(
+            PopupMenuItem::new("Merge into current branch")
+                .disabled(is_head || !can_merge)
+                .on_click(move |_, _, cx| {
+                    let name = merge_name.clone();
+                    merge_view.update(cx, |this, cx| {
+                        this.select_branch(kind, name, cx);
+                        this.ask_merge(cx);
                     });
                 }),
         );
@@ -811,6 +945,28 @@ fn delete_controls(prompt: &DeletePrompt, danger: Hsla, cx: &mut Context<RepoVie
     }
 }
 
+fn prompt_box(
+    title: String,
+    controls: Vec<AnyElement>,
+    confirm: Button,
+    cx: &mut Context<RepoView>,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(Label::new(title))
+        .children(controls)
+        .child(
+            div().flex().gap_2().child(confirm).child(
+                Button::new("cancel-prompt")
+                    .label("Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_prompt(cx))),
+            ),
+        )
+        .into_any_element()
+}
+
 fn input_box(
     title: String,
     line: Option<String>,
@@ -819,68 +975,48 @@ fn input_box(
     graph: &GraphState,
     cx: &mut Context<RepoView>,
 ) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(Label::new(title))
-        .children(line.map(|line| {
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(line)
-        }))
-        .children(graph.branches.input.as_ref().map(Input::new))
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .child(
-                    Button::new("confirm-input")
-                        .label(confirm_label)
-                        .disabled(!can_confirm)
-                        .on_click(cx.listener(|this, _, _, cx| this.confirm_input(cx))),
-                )
-                .child(
-                    Button::new("cancel-input")
-                        .label("Cancel")
-                        .on_click(cx.listener(|this, _, _, cx| this.cancel_prompt(cx))),
-                ),
-        )
-        .into_any_element()
+    let line = line.map(|line| {
+        div()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .child(line)
+            .into_any_element()
+    });
+    let input = graph.branches.input.as_ref().map(|input| Input::new(input).into_any_element());
+    let confirm = Button::new("confirm-input")
+        .label(confirm_label)
+        .disabled(!can_confirm)
+        .on_click(cx.listener(|this, _, _, cx| this.confirm_input(cx)));
+    prompt_box(title, line.into_iter().chain(input).collect(), confirm, cx)
+}
+
+fn merge_box(prompt: &MergePrompt, can_confirm: bool, cx: &mut Context<RepoView>) -> AnyElement {
+    let always_commit = Checkbox::new("always-merge-commit")
+        .label("Always create a merge commit")
+        .checked(prompt.always_commit)
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_always_commit(cx)))
+        .into_any_element();
+    let confirm = Button::new("confirm-merge")
+        .label("Merge")
+        .disabled(!can_confirm)
+        .on_click(cx.listener(|this, _, window, cx| this.confirm_merge(window, cx)));
+    let title = format!("Merge {} into {}?", prompt.from, prompt.into);
+    prompt_box(title, vec![always_commit], confirm, cx)
 }
 
 fn delete_box(prompt: &DeletePrompt, danger: Hsla, busy: bool, cx: &mut Context<RepoView>) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(Label::new(match prompt {
-            DeletePrompt::Local { name, .. } => format!("Delete {name}?"),
-            DeletePrompt::Remote { name } => format!("Delete the remote branch {name}?"),
-        }))
-        .children(delete_controls(prompt, danger, cx))
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .child(
-                    Button::new("confirm-delete")
-                        .label("Delete")
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.confirm_delete(cx))),
-                )
-                .child(
-                    Button::new("cancel-delete")
-                        .label("Cancel")
-                        .on_click(cx.listener(|this, _, _, cx| this.cancel_prompt(cx))),
-                ),
-        )
-        .into_any_element()
+    let title = match prompt {
+        DeletePrompt::Local { name, .. } => format!("Delete {name}?"),
+        DeletePrompt::Remote { name } => format!("Delete the remote branch {name}?"),
+    };
+    let confirm = Button::new("confirm-delete")
+        .label("Delete")
+        .disabled(busy)
+        .on_click(cx.listener(|this, _, _, cx| this.confirm_delete(cx)));
+    prompt_box(title, delete_controls(prompt, danger, cx), confirm, cx)
 }
-
 pub fn branches_view(
 graph: &GraphState, cx: &mut Context<RepoView>) -> AnyElement {
     let panel = &graph.branches;
@@ -893,6 +1029,7 @@ graph: &GraphState, cx: &mut Context<RepoView>) -> AnyElement {
             .is_some_and(|state| !state.read(cx).value().trim().is_empty());
     let prompt = match &panel.prompt {
         None => None,
+        Some(Prompt::Merge(prompt)) => Some(merge_box(prompt, !busy && graph.working.stopped.is_none(), cx)),
         Some(Prompt::Delete(prompt)) => Some(delete_box(prompt, danger, busy, cx)),
         Some(Prompt::Rename(from)) => {
             Some(input_box(format!("Rename {from}"), None, "Rename", can_confirm, graph, cx))
@@ -928,6 +1065,7 @@ graph: &GraphState, cx: &mut Context<RepoView>) -> AnyElement {
                 .on_action(cx.listener(|this, _: &ListNext, _, cx| this.step_branch(Step::Next, cx)))
                 .on_action(cx.listener(|this, _: &BranchCheckout, _, cx| this.checkout_selected(cx)))
                 .on_action(cx.listener(|this, _: &BranchDelete, _, cx| this.ask_delete(cx)))
+                .on_action(cx.listener(|this, _: &BranchMerge, _, cx| this.ask_merge(cx)))
                 .on_action(cx.listener(|this, _: &BranchRename, window, cx| this.rename_selected(window, cx)))
                 .on_action(cx.listener(|this, _: &BranchCreate, window, cx| this.start_create(None, window, cx)))
                 .on_action(cx.listener(|this, _: &BranchCreateHere, window, cx| this.start_create_at_selected(window, cx)))
@@ -1297,6 +1435,89 @@ mod tests {
         panel.show_refs(&refs);
 
         assert_eq!(panel.confirming_delete(), Some(&prompt("topic", DeleteMode::Force)));
+    }
+
+    fn asked_merge(kind: RefKind, name: &str) -> BranchPanel {
+        let mut panel = panel_with_selection(kind, name);
+        panel.ask_merge();
+        panel
+    }
+
+    fn merge_prompt(kind: RefKind, from: &str, always_commit: bool) -> MergePrompt {
+        MergePrompt { kind, from: from.to_owned(), into: "main".to_owned(), always_commit }
+    }
+
+    #[test]
+    fn a_merge_asks_with_both_branch_names_and_the_box_off() {
+        for (kind, name) in [(RefKind::Branch, "topic"), (RefKind::RemoteBranch, "origin/topic")] {
+            assert_eq!(asked_merge(kind, name).take_merge(), Some(merge_prompt(kind, name, false)));
+        }
+    }
+
+    #[test]
+    fn the_current_branch_is_not_merged_into_itself() {
+        assert_eq!(asked_merge(RefKind::Branch, "main").take_merge(), None);
+    }
+
+    #[test]
+    fn a_merge_is_not_asked_without_a_current_branch() {
+        let refs = by_commit(vec![label("topic", RefKind::Branch, false)]);
+        let mut panel = BranchPanel::new(&refs);
+        panel.select(RefKind::Branch, "topic".to_owned());
+
+        panel.ask_merge();
+
+        assert_eq!(panel.take_merge(), None);
+    }
+
+    #[test]
+    fn the_merge_commit_box_flips_and_the_question_is_taken_once() {
+        let mut panel = asked_merge(RefKind::Branch, "topic");
+
+        panel.toggle_always_commit();
+
+        assert_eq!(panel.take_merge(), Some(merge_prompt(RefKind::Branch, "topic", true)));
+        assert_eq!(panel.take_merge(), None);
+    }
+
+    #[test]
+    fn taking_a_merge_leaves_another_question_open() {
+        let mut panel = panel_with_selection(RefKind::Branch, "topic");
+        panel.ask_delete();
+
+        assert_eq!(panel.take_merge(), None);
+
+        assert!(panel.confirming_delete().is_some());
+    }
+
+    #[test]
+    fn new_refs_keep_the_merge_question_while_both_branches_stay() {
+        let refs = by_commit(vec![
+            label("main", RefKind::Branch, true),
+            label("topic", RefKind::Branch, false),
+        ]);
+        let mut panel = asked_merge(RefKind::Branch, "topic");
+
+        panel.show_refs(&refs);
+
+        assert_eq!(panel.take_merge(), Some(merge_prompt(RefKind::Branch, "topic", false)));
+    }
+
+    #[test]
+    fn new_refs_end_the_merge_question_when_the_source_is_gone_or_the_current_branch_changed() {
+        let source_gone = vec![label("main", RefKind::Branch, true)];
+        let other_current = vec![
+            label("main", RefKind::Branch, false),
+            label("topic", RefKind::Branch, false),
+            label("other", RefKind::Branch, true),
+        ];
+        for labels in [source_gone, other_current] {
+            let mut panel = asked_merge(RefKind::Branch, "topic");
+
+            panel.show_refs(&by_commit(labels));
+
+            assert_eq!(panel.take_merge(), None);
+        }
     }
 
     #[test]

@@ -78,10 +78,13 @@ impl RepoView {
         action: fn(&RepoLocation, Operation) -> Result<(), CommandError>,
         cx: &mut Context<Self>,
     ) {
-        let Some(stopped) = self.graph().and_then(|graph| graph.working.stopped.as_ref()) else {
+        let Some(graph) = self.graph_mut() else {
             return;
         };
-        let operation = stopped.operation;
+        let Some(operation) = graph.working.stopped.as_ref().map(|stopped| stopped.operation) else {
+            return;
+        };
+        graph.branches.clear_error();
         let finish = |this: &mut Self, result: Result<(), String>, cx: &mut Context<Self>| {
             this.finish_action(result, cx);
             this.reload_history(cx);

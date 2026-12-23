@@ -34,6 +34,7 @@ impl Remote {
 pub enum SyncNote {
     Done(Remote),
     Cancelled,
+    NothingToMerge { from: String, into: String },
     Failed(String),
 }
 
@@ -61,6 +62,7 @@ impl SyncNote {
             Self::Done(Remote::Pull) => "Pulled".to_owned(),
             Self::Done(Remote::Push) => "Pushed".to_owned(),
             Self::Cancelled => "Cancelled".to_owned(),
+            Self::NothingToMerge { from, into } => format!("Nothing to merge: {into} already has every commit of {from}"),
             Self::Failed(text) => text.clone(),
         }
     }
