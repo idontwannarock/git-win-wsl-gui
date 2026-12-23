@@ -49,7 +49,7 @@ Open work found while building `v1-core` (archived in `openspec/changes/archive/
   - [x] 3. 8.2 busy states (done, `busy-states`). 8.5 reload after an outside change of a branch (done, `refs-change-reload`).
   - [x] 4. 8.24 (done, `push-remote-choice`) choose the remote of the first push (0 remotes: say so; 1: use it; 2 or more: a list, `origin` first). 8.23 cancel a remote command (the running button becomes `Cancel`; done, `cancel-remote-command`).
   - [x] 5. (done, `conflict-screen`) The conflict screen: the state (merge, rebase, cherry-pick, revert), the conflicted files, `Abort` and `Continue`; the user edits the files in an editor and stages them. Folds in 8.10.
-  - [ ] 6. Merge: `Merge into current branch` in the branch menu, check box "Always create a merge commit".
+  - [x] 6. (done, `merge-branch`) Merge: `Merge into current branch` in the branch menu, check box "Always create a merge commit".
   - [ ] 7. 8.25 Pull: on a diverged branch ask `Merge`, `Rebase`, or `Cancel`.
   - [ ] 8. Plain rebase onto a branch; warn when the branch is already pushed.
   - [ ] 9. Cherry-pick and revert (commit row menu): committed at once, a merge commit asks for the parent.

@@ -438,11 +438,17 @@ impl RepoView {
     }
 
     pub fn show_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(graph) = self.graph() {
+            graph.working.unstaged_nav.focus.focus(window, cx);
+        }
+        self.show_changes_without_focus(window, cx);
+    }
+
+    pub fn show_changes_without_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(graph) = self.graph_mut() else {
             return;
         };
         graph.mode = Mode::Changes;
-        graph.working.unstaged_nav.focus.focus(window, cx);
         if graph.working.message.is_none() {
             let state = cx.new(|cx| {
                 TextareaState::new(window, cx)

@@ -18,7 +18,7 @@ pub enum StartPoint {
 }
 
 impl StartPoint {
-    fn revision(&self) -> String {
+    pub(crate) fn revision(&self) -> String {
         match self {
             StartPoint::Commit(oid) => oid.as_str().to_owned(),
             StartPoint::Local(name) => format!("refs/heads/{name}"),

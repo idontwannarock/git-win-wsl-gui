@@ -13,6 +13,7 @@ actions!(
         BranchCheckout,
         BranchDelete,
         BranchRename,
+        BranchMerge,
         BranchCreate,
         BranchCreateHere,
         WorkingToggle,
@@ -96,6 +97,12 @@ const TABLE: &[Row] = &[
         name: "branch.rename",
         action: || Box::new(BranchRename),
         key: Some("f2"),
+        regions: &[Region::BranchList],
+    },
+    Row {
+        name: "branch.merge",
+        action: || Box::new(BranchMerge),
+        key: None,
         regions: &[Region::BranchList],
     },
     Row {
@@ -1125,6 +1132,7 @@ mod tests {
         let keymap = decode("");
 
         for (name, regions) in [
+            ("branch.merge", &[Region::BranchList][..]),
             ("branch.create", &[Region::BranchList][..]),
             ("branch.create_here", &[Region::BranchList, Region::HistoryList][..]),
             ("working.discard_all", &[Region::UnstagedList][..]),
